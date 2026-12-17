@@ -1,0 +1,34 @@
+{
+  "name": "stopline",
+  "version": "0.1.0-draft.1",
+  "description": "Hard stops for coding agents: a pre-tool gate that blocks gated actions by code, not by prompt.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "hooks",
+    "ai-agents",
+    "guardrails",
+    "security"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "stopline": "bin/stopline.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --test test/engine.test.mjs test/known.test.mjs test/install.test.mjs test/plumbing.test.mjs test/review4.test.mjs test/windows.test.mjs",
+    "test:mutations": "node test/mutations.mjs"
+  },
+  "dependencies": {}
+}
