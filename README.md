@@ -1,16 +1,33 @@
-# Stopline
+<h1 align="center">Stopline</h1>
 
-**Hard stops for Claude Code, decided by code, not by prompt.**
-
-Stopline is a `PreToolUse` hook. Before Claude Code runs a tool, Stopline reads the call and answers: let it
-through, ask you first, or refuse it with the reason. Ordinary work passes. Pushes, deletes and new dependencies
-wait for you. Reading secrets, piping a download into a shell and switching off checks are refused.
+<p align="center"><b>Hard stops for Claude Code, decided by code, not by prompt.</b></p>
 
 <p align="center">
-  <img src="docs/images/demo.svg" alt="Stopline verdicts: npm test and git status allowed; git push, rm -rf src and npm install left-pad asked; cat .env, curl piped to sh and git commit --no-verify denied" width="900">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="Node.js 20 or newer" src="https://img.shields.io/badge/node-%E2%89%A5%2020-339933">
+  <img alt="For Claude Code" src="https://img.shields.io/badge/for-Claude%20Code-d97757">
+  <img alt="Status: preview" src="https://img.shields.io/badge/status-preview%200.1-orange">
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-0-brightgreen">
 </p>
 
-Why a hook and not an instruction file: an instruction file asks an agent to behave, a hook decides. In our own
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#what-it-decides">What it decides</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="EVIDENCE.md">Evidence</a> ·
+  <a href="#feedback-wanted">Feedback</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/demo-animated.svg" alt="Animated terminal: stopline explain gives the verdict for eight commands. npm test and git status are allowed; git push, rm -rf src and npm install left-pad are asked; cat .env, curl piped to sh and git commit --no-verify are denied" width="900">
+</p>
+
+Stopline is a `PreToolUse` hook for Claude Code. Before any tool runs, it reads the call and gives one of three
+answers. Ordinary work passes. Pushes, deletes and new dependencies wait for you. Reading secrets, piping a
+download into a shell and switching off checks are refused, and the agent is told why and what to do instead.
+
+**Why a hook, not an instruction file.** An instruction file asks an agent to behave; a hook decides. In our own
 measurements a long instruction file cost 55% more tokens and did not reliably change results
 ([`EVIDENCE.md`](EVIDENCE.md) F-003).
 
@@ -23,11 +40,54 @@ measurements a long instruction file cost 55% more tokens and did not reliably c
 > - **Not a boundary:** independent reviews found ways through earlier versions; this version stops most of what
 >   they found and has not been reviewed again (F-007, F-011 to F-013). Read [Limits](#limits) before relying on it.
 
+## Quick start
+
+Requires Node.js 20 or newer and Claude Code. Nothing to install from a registry, and no dependencies.
+
+```bash
+git clone https://github.com/AL-JANEF/stopline ~/stopline   # once
+cd your-project
+node ~/stopline/bin/stopline.mjs init                       # adds .stopline/, one hook, a note in CLAUDE.md
+node .stopline/bin/stopline.mjs doctor                      # checks the install; changes nothing
+```
+
+Then use Claude Code as usual. To see what the gate would say about a command without running it:
+
+```bash
+node .stopline/bin/stopline.mjs explain git push origin main
+```
+
+To remove it: `node ~/stopline/bin/stopline.mjs uninstall`.
+
 ## How it works
 
 <p align="center">
-  <img src="docs/images/how-it-works.svg" alt="Claude Code sends each tool call to a PreToolUse hook; node runs the Stopline engine, which answers allow, ask or deny; a broken engine, a timeout or a missing gate is a refusal" width="900">
+  <img src="docs/images/how-it-works-animated.svg" alt="Animated: a call leaves Claude Code, passes the PreToolUse hook and the Stopline engine, and lands on a verdict: git status on allow, git push on ask, cat .env on deny. A broken engine, a timeout or a missing gate is a refusal" width="900">
 </p>
+
+1. Claude Code is about to use a tool: Bash, Edit, Write, Read, Grep, PowerShell or an MCP tool.
+2. The `PreToolUse` hook starts `node` directly, with no shell in between, and finds `.stopline/` in the project.
+3. The engine reads the call: the shell text with its pipes, variables, wrappers and package scripts; the file
+   paths, through links and other spellings; PowerShell statements; MCP input. Rules are code, so the same call
+   always gets the same answer.
+4. The answer goes back to Claude Code: allow (exit 0), ask (you approve in Claude Code), or deny (exit 2, with
+   the reason shown to the agent). If anything goes wrong on the way, the call is refused.
+
+Everything runs on your machine. The engine makes no network calls and keeps no log of your commands.
+
+### Compared with the alternatives
+
+| | Instruction file (`CLAUDE.md`) | Claude Code permission rules | Stopline |
+| --- | --- | --- | --- |
+| Who decides | the model | Claude Code, by matching the call's text against your patterns | code that reads the call |
+| A command it was not told about | up to the model | not matched, so the normal permission flow applies | asked about |
+| `cat .env` written as `cat ./.env` or `x=.env; cat $x` | up to the model | each spelling needs its own pattern | read as the same act and refused |
+| A command built at run time, like `$(echo cat) .env` | up to the model | matched only by its literal text | cannot be checked, so asked about |
+| Secrets inside a search (`grep -r KEY .`) | up to the model | not visible from the pattern | refused when the search would print secret lines |
+| Cost | tokens in every turn | none | none in tokens; a short `node` start per call |
+
+Permission rules and Stopline work together: Stopline counts commands you already allowed in
+`permissions.allow` as listed, and never unlocks one of its own refusals.
 
 ## Feedback wanted
 
@@ -40,7 +100,8 @@ This is a preview, published to find out where it is wrong. Most useful:
   Anything else: a [missed-call issue](https://github.com/AL-JANEF/stopline/issues/new?template=missed-call.yml).
 - **Windows and PowerShell.** Nothing has run there yet. A run of `npm test` on Windows, or a day of use with
   the PowerShell tool, would close the biggest gap.
-- **A normal working day with it.** Did it get in your way, and where?
+- **A normal working day with it.** Did it get in your way, and where? Tell us in the
+  [feedback issue](https://github.com/AL-JANEF/stopline/issues/1).
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how changes are tested.
 
@@ -126,8 +187,7 @@ text never are. Every refusal says what was refused, why, and what to do instead
 
 ## Use
 
-Not on npm yet. Requires Node.js 20 or newer and Claude Code. Clone this repository once, then in your project
-folder:
+The commands in full (see [Quick start](#quick-start)):
 
 ```
 git clone https://github.com/AL-JANEF/stopline ~/stopline      # once

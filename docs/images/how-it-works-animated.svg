@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="430" viewBox="0 0 1000 430" role="img" aria-label="Animated: a call leaves Claude Code, passes the PreToolUse hook and the Stopline engine, and lands on a verdict: git status on allow, git push on ask, cat .env on deny. A broken engine, a timeout or a missing gate is a refusal">
+<style>
+.t{font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}
+.h{font-size:16px;font-weight:600}.s{font-size:13px;fill:#57606a}.c{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;fill:#1f2328}
+.flow{stroke-dasharray:6 6;animation:dash 1.2s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8c959f"/></marker></defs>
+<rect width="1000" height="430" rx="12" fill="#ffffff"/>
+<rect x="0.5" y="0.5" width="999" height="429" rx="12" fill="none" stroke="#d0d7de"/>
+<rect x="30" y="40" width="250" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="50" y="72" class="t h">1. Claude Code</text>
+<text x="50" y="98" class="t s">wants to use a tool:</text>
+<text x="50" y="122" class="c">Bash · Edit · Write · Read</text>
+<text x="50" y="142" class="c">Grep · PowerShell · MCP</text>
+<text x="50" y="172" class="t s">Before it runs, the call is sent</text>
+<line x1="282" y1="115" x2="342" y2="115" stroke="#8c959f" stroke-width="2" marker-end="url(#a)" class="flow"/>
+<rect x="345" y="40" width="300" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="365" y="72" class="t h">2. PreToolUse hook</text>
+<text x="365" y="98" class="c">node -e &lt;loader&gt;  (no shell)</text>
+<text x="365" y="124" class="t s">finds .stopline/ in the project and</text>
+<text x="365" y="144" class="t s">runs the engine on the call</text>
+<text x="365" y="172" class="t s">one entry for macOS, Linux, Windows</text>
+<line x1="647" y1="115" x2="707" y2="115" stroke="#8c959f" stroke-width="2" marker-end="url(#a)" class="flow"/>
+<rect x="710" y="40" width="260" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="730" y="72" class="t h">3. Stopline engine</text>
+<text x="730" y="98" class="t s">reads shell text, file paths,</text>
+<text x="730" y="118" class="t s">PowerShell and MCP input</text>
+<text x="730" y="144" class="t s">rules in code, not in a prompt</text>
+<text x="730" y="172" class="t s">a call it does not know → ask</text>
+<path d="M840 192 V230 H170 V262" fill="none" stroke="#8c959f" stroke-width="2" marker-end="url(#a)" class="flow"/>
+<path d="M500 230 V262" fill="none" stroke="#8c959f" stroke-width="2" marker-end="url(#a)" class="flow"/>
+<path d="M840 230 V262" fill="none" stroke="#8c959f" stroke-width="2" marker-end="url(#a)" class="flow"/>
+<rect x="40" y="265" width="260" height="110" rx="10" fill="#dafbe1" stroke="#4ac26b"/><rect x="36" y="261" width="268" height="118" rx="13" fill="none" stroke="#4ac26b" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.2444;0.2556;0.3667;1"/></rect><text x="280" y="296" text-anchor="end" class="t h" style="fill:#1a7f37;font-size:13px" opacity="0">✓ decided<animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.2444;0.2556;0.3667;1"/></text>
+<text x="60" y="296" class="t h" style="fill:#1a7f37">ALLOW</text>
+<text x="60" y="322" class="t s">ordinary work runs as usual:</text>
+<text x="60" y="344" class="c">npm test · git status · edit src/</text>
+<rect x="370" y="265" width="260" height="110" rx="10" fill="#fff8c5" stroke="#d4a72c"/><rect x="366" y="261" width="268" height="118" rx="13" fill="none" stroke="#d4a72c" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.5778;0.5889;0.7000;1"/></rect><text x="610" y="296" text-anchor="end" class="t h" style="fill:#9a6700;font-size:13px" opacity="0">✓ decided<animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.5778;0.5889;0.7000;1"/></text>
+<text x="390" y="296" class="t h" style="fill:#9a6700">ASK</text>
+<text x="390" y="322" class="t s">the owner approves in Claude Code:</text>
+<text x="390" y="344" class="c">git push · rm -r src · npm i pkg</text><text x="390" y="364" class="t s">nobody to ask (claude -p) → refused</text>
+<rect x="700" y="265" width="260" height="110" rx="10" fill="#ffebe9" stroke="#ff8182"/><rect x="696" y="261" width="268" height="118" rx="13" fill="none" stroke="#ff8182" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.9111;0.9222;1.0333;1"/></rect><text x="940" y="296" text-anchor="end" class="t h" style="fill:#cf222e;font-size:13px" opacity="0">✓ decided<animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.9111;0.9222;1.0333;1"/></text>
+<text x="720" y="296" class="t h" style="fill:#cf222e">DENY</text>
+<text x="720" y="322" class="t s">refused, with the reason:</text>
+<text x="720" y="344" class="c">cat .env · curl … | sh</text><text x="720" y="364" class="c">--no-verify · edit the gate</text>
+<g opacity="0">
+  <animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.0000;0.0167;0.2444;0.2667;1"/>
+  <animateMotion dur="9.0s" repeatCount="indefinite" path="M155,115 H500 H840 V230 H170 V249" keyPoints="0;0;1;1" keyTimes="0;0.0000;0.2444;1" calcMode="linear"/>
+  <rect x="-48" y="-13" width="96" height="26" rx="13" fill="#0d1117" stroke="#1a7f37" stroke-width="1.5"/>
+  <text x="0" y="4.5" text-anchor="middle" class="c" style="fill:#e6edf3;font-size:12px">git status</text>
+</g><g opacity="0">
+  <animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.3333;0.3500;0.5778;0.6000;1"/>
+  <animateMotion dur="9.0s" repeatCount="indefinite" path="M155,115 H500 H840 V230 H500 V249" keyPoints="0;0;1;1" keyTimes="0;0.3333;0.5778;1" calcMode="linear"/>
+  <rect x="-48" y="-13" width="96" height="26" rx="13" fill="#0d1117" stroke="#9a6700" stroke-width="1.5"/>
+  <text x="0" y="4.5" text-anchor="middle" class="c" style="fill:#e6edf3;font-size:12px">git push</text>
+</g><g opacity="0">
+  <animate attributeName="opacity" dur="9.0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.6667;0.6833;0.9111;0.9333;1"/>
+  <animateMotion dur="9.0s" repeatCount="indefinite" path="M155,115 H500 H840 V230 H830 V249" keyPoints="0;0;1;1" keyTimes="0;0.6667;0.9111;1" calcMode="linear"/>
+  <rect x="-48" y="-13" width="96" height="26" rx="13" fill="#0d1117" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="0" y="4.5" text-anchor="middle" class="c" style="fill:#e6edf3;font-size:12px">cat .env</text>
+</g>
+<text x="500" y="408" text-anchor="middle" class="t s">Fails closed: a broken engine, a timeout, unreadable input or a missing gate is a refusal, not a pass.</text>
+</svg>
