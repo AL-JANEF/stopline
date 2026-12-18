@@ -1,0 +1,26 @@
+name: Stopped something it should not have
+description: A command or tool call that Stopline asked about or refused, although it is ordinary work.
+labels: ["false positive"]
+body:
+  - type: textarea
+    id: explain
+    attributes:
+      label: Output of `stopline explain`
+      description: Run `node .stopline/bin/stopline.mjs explain <the command>` in the project and paste the output. Remove secrets and private paths.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What the command was for
+      description: Why it is ordinary work, and what you expected (allow, or ask instead of deny).
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions and system
+      placeholder: "Stopline 0.1.0-draft.1, Claude Code 2.1.x, macOS 15 / Ubuntu 24.04 / Windows 11, node 22"
+    validations:
+      required: true

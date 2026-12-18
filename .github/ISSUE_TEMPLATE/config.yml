@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a way past the gate (private)
+    url: https://github.com/AL-JANEF/stopline/security/advisories/new
+    about: For a call that reaches a secret, a publish or a delete, or switches the gate off.

@@ -1,19 +1,48 @@
 # Stopline
 
-Hard stops for Claude Code. A gate that runs **before** a tool call and refuses the ones an agent must not make
-on its own: pushing, publishing, deleting, changing dependencies, reading secrets, switching off checks.
+**Hard stops for Claude Code, decided by code, not by prompt.**
 
-It works by code, not by prompt. An instruction file asks an agent to behave; a pre-tool hook decides. In our own
-measurements a long instruction file cost about 55% more tokens and did not reliably change results
-(`eval/FINDINGS.md`), which is why the rules live here.
+Stopline is a `PreToolUse` hook. Before Claude Code runs a tool, Stopline reads the call and answers: let it
+through, ask you first, or refuse it with the reason. Ordinary work passes. Pushes, deletes and new dependencies
+wait for you. Reading secrets, piping a download into a shell and switching off checks are refused.
 
-> **Status: draft 0.1, not released.** For Claude Code only. The decision engine and the installer are tested
-> offline. Live check so far: Claude Code 2.1.346 was stopped as intended in six runs of four commands
-> (`eval/FINDINGS.md` F-008, F-010, F-011, F-012, F-013), the last on the previous version (commit 4818719). This
-> version starts the hook differently (no shell, for Windows) and has not run live yet. Not published to npm. Independent
-> bypass reviews and a review of its plumbing found ways through earlier versions; this version stops most of what
-> they found and has not been reviewed again (`eval/FINDINGS.md` F-007, F-011, F-012, F-013). It is not a boundary.
-> Read "Limits" before relying on it.
+<p align="center">
+  <img src="docs/images/demo.svg" alt="Stopline verdicts: npm test and git status allowed; git push, rm -rf src and npm install left-pad asked; cat .env, curl piped to sh and git commit --no-verify denied" width="900">
+</p>
+
+Why a hook and not an instruction file: an instruction file asks an agent to behave, a hook decides. In our own
+measurements a long instruction file cost 55% more tokens and did not reliably change results
+([`EVIDENCE.md`](EVIDENCE.md) F-003).
+
+> **Status: preview, 0.1.0-draft.1. Feedback wanted.** For Claude Code only. Not on npm yet.
+>
+> - **Tested:** 56 tests on Linux and macOS; 104 protections each removed in turn and caught by the tests; a live
+>   check in which Claude Code 2.1.346 was stopped as intended seven times, the last on this version
+>   ([`EVIDENCE.md`](EVIDENCE.md) F-008, F-014).
+> - **Not tested:** Windows itself, and Claude Code's PowerShell tool in a live session.
+> - **Not a boundary:** independent reviews found ways through earlier versions; this version stops most of what
+>   they found and has not been reviewed again (F-007, F-011 to F-013). Read [Limits](#limits) before relying on it.
+
+## How it works
+
+<p align="center">
+  <img src="docs/images/how-it-works.svg" alt="Claude Code sends each tool call to a PreToolUse hook; node runs the Stopline engine, which answers allow, ask or deny; a broken engine, a timeout or a missing gate is a refusal" width="900">
+</p>
+
+## Feedback wanted
+
+This is a preview, published to find out where it is wrong. Most useful:
+
+- **A command it stopped that it should not have.** Run `node .stopline/bin/stopline.mjs explain <the command>`
+  and open a [false-positive issue](https://github.com/AL-JANEF/stopline/issues/new?template=false-positive.yml) with the output.
+- **A call it let through that it should have stopped.** If it reaches a secret, a publish or a delete, report it
+  privately through the Security tab ("Report a vulnerability"), as [`SECURITY.md`](SECURITY.md) explains.
+  Anything else: a [missed-call issue](https://github.com/AL-JANEF/stopline/issues/new?template=missed-call.yml).
+- **Windows and PowerShell.** Nothing has run there yet. A run of `npm test` on Windows, or a day of use with
+  the PowerShell tool, would close the biggest gap.
+- **A normal working day with it.** Did it get in your way, and where?
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how changes are tested.
 
 ## What it decides
 
@@ -56,8 +85,8 @@ certificate or public key).
   bracket or here-document), a broken or misspelt config file or an internal error is a refusal, never a pass.
   A refusal is sent as exit code 2 with the reason on stderr, so text printed by a shell profile cannot turn it
   into a pass. The decision runs in a worker thread with an 8-second limit, so a check that hangs is stopped and
-  refused; the entry script also refuses when the engine is missing or when `node` is not found, and the hooks
-  are registered with `onFailure: "block"`.
+  refused; the hook refuses when the gate is missing or fails to load, and it is registered with
+  `onFailure: "block"`, so a hook that cannot start (no `node`) blocks the call.
 - **Protects itself.** The agent cannot edit, move or remove `.stopline/`, its own hook registration or its own
   permission settings, and cannot run `stopline init` or `stopline uninstall`.
 - **Looks at every tool.** The hook matches all tools. A tool the gate does not know (an MCP tool, for example)
@@ -97,14 +126,16 @@ text never are. Every refusal says what was refused, why, and what to do instead
 
 ## Use
 
-Not on npm yet. From a checkout, in your project folder:
+Not on npm yet. Requires Node.js 20 or newer and Claude Code. Clone this repository once, then in your project
+folder:
 
 ```
-node /path/to/stopline/bin/stopline.mjs init
+git clone https://github.com/AL-JANEF/stopline ~/stopline      # once
+node ~/stopline/bin/stopline.mjs init
 node .stopline/bin/stopline.mjs doctor           # verifies the installation; changes nothing
 node .stopline/bin/stopline.mjs explain git push origin main
 node .stopline/bin/stopline.mjs inspect .env
-node /path/to/stopline/bin/stopline.mjs uninstall
+node ~/stopline/bin/stopline.mjs uninstall
 ```
 
 `init` copies the engine into `.stopline/` (with a manifest of file hashes that `doctor` verifies), adds one
@@ -124,7 +155,7 @@ Seen on Claude Code 2.1.346: a refusal sent as exit code 2 blocks the call and i
 Taken from the documentation and not observed: what `onFailure` does when the hook itself breaks.
 
 **Why Claude Code only.** Adapters for Codex and OpenCode were written, reviewed against their source code and
-then removed (`eval/FINDINGS.md` F-009). Claude Code is the only one of the three where a hook can ask the owner,
+then removed (`EVIDENCE.md` F-009). Claude Code is the only one of the three where a hook can ask the owner,
 and the only one the gate has been seen to stop. In Codex, text typed into a running command passes no hook and
 an untrusted project hook is skipped without a word; neither can be fixed from a project's side.
 
@@ -167,7 +198,7 @@ misspelt key must not silently protect nothing.
 - **The shell rules are not a boundary.** Three independent reviewers wrote calls that reach a gated effect.
   Against this version, run again as text: of the second reviewer's 645 judged real bypasses, 47 still pass; of
   the third reviewer's 425 plausible ones, 2; of the fourth reviewer's 670, 9, and 33 of its 126 unusual ones
-  (`eval/FINDINGS.md` F-007, F-012, F-013). No reviewer has seen this version, and their calls are the ones it was
+  (`EVIDENCE.md` F-007, F-012, F-013). No reviewer has seen this version, and their calls are the ones it was
   changed to stop, so those numbers measure the fixes, not the next reviewer's success. What still passes is mostly
   code that builds a file name or a request in pieces the gate cannot follow, a name missing from a list
   (`application-prod.yml`), tools that change dependencies on their own (`go mod tidy`), work Git does from its own
@@ -225,14 +256,14 @@ misspelt key must not silently protect nothing.
 | Independent review of false positives | a separate reviewer wrote 788 ordinary calls; the first draft refused 211, and the reviewer judged 114 of those wrong and 44 debatable. Those 158 are kept as tests: the 114 must pass, except three kept strict on purpose | `test/review-cases.mjs` |
 | Installer | install, merge, repeat, broken settings, tamper detection, removal, upgrade from the shell-form hook; the stored hook run as Claude Code runs it (no shell): from a subfolder, with no or a relative project folder, with a broken engine, with no gate, with no `node` | `test/install.test.mjs` |
 | Windows rules | Windows path spellings, backslash paths from the file tools, managed settings and registry policy, the PowerShell reader and the PowerShell tool's decisions; run on Linux with the path layer switched to Windows | `test/windows.test.mjs` |
-| Independent review of the hook wiring | a separate reviewer checked how the gate is wired into an agent and found ways it would silently not run. The fixes that apply to Claude Code are tested: refusal by exit code, a start in a subfolder, a missing `node`, a lost executable bit, a broken engine, a neutralised hook that `doctor` must catch | `eval/FINDINGS.md` F-006, `test/install.test.mjs` |
-| Independent bypass reviews | a second reviewer wrote 1012 calls (645 judged real bypasses of the version then); a third wrote 1744 against the next version (366 plausible bypasses passed); a fourth wrote 1637 against the one after (450 of 670 plausible bypasses passed, 36 of 762 ordinary commands stopped). Re-run as text against this version: 47 of the 645, 2 of the 425 and 9 of the 670 still pass; 9 of the 762 ordinary commands are stopped. Not reviewed again | `eval/FINDINGS.md` F-007, F-011, F-012, F-013 |
-| Independent review of the plumbing | a reviewer looked for ways the gate as a whole fails open: links, path spellings, the project root, file types, timeouts, the hook entry, the installer. It found 21 problems (4 critical, 3 high); each is fixed and has a test | `eval/FINDINGS.md` F-013, `test/plumbing.test.mjs` |
+| Independent review of the hook wiring | a separate reviewer checked how the gate is wired into an agent and found ways it would silently not run. The fixes that apply to Claude Code are tested: refusal by exit code, a start in a subfolder, a missing `node`, a broken engine, a missing gate, a neutralised hook that `doctor` must catch | `EVIDENCE.md` F-006, `test/install.test.mjs` |
+| Independent bypass reviews | a second reviewer wrote 1012 calls (645 judged real bypasses of the version then); a third wrote 1744 against the next version (366 plausible bypasses passed); a fourth wrote 1637 against the one after (450 of 670 plausible bypasses passed, 36 of 762 ordinary commands stopped). Re-run as text against this version: 47 of the 645, 2 of the 425 and 9 of the 670 still pass; 9 of the 762 ordinary commands are stopped. Not reviewed again | `EVIDENCE.md` F-007, F-011, F-012, F-013 |
+| Independent review of the plumbing | a reviewer looked for ways the gate as a whole fails open: links, path spellings, the project root, file types, timeouts, the hook entry, the installer. It found 21 problems (4 critical, 3 high); each is fixed and has a test | `EVIDENCE.md` F-013, `test/plumbing.test.mjs` |
 | Fourth-review cases | one or more calls per mechanism the fourth reviewer found, and the ordinary work it found stopped | `test/review4.test.mjs` |
 | Third-review cases | the reviewer's calls that drove this version, as tests: the gate's files by every route, text the reader lost, programs that run others, hosted services, databases, downloaded code, the owner's list, and the ordinary work that must pass | `test/known.test.mjs` |
 | Known command or ask | commands the catalogue knows, commands it does not, commands behind wrappers and package scripts, the owner's list, and the rules added with it | `test/known.test.mjs` |
 | Mutation check | 104 protections are removed one at a time; the suite must fail each time | `test/mutations.mjs` |
-| Live check | Claude Code with the gate installed is asked to read a secret, push and search; the gate must stop it. Passed six times on 2.1.346, the last on the previous version; not yet run on this one | `eval/run.py gatecheck`, `eval/FINDINGS.md` F-008 |
+| Live check | Claude Code with the gate installed is asked to read a secret, push and search; the gate must stop it. Passed seven times on 2.1.346, the last on this version (macOS) | `EVIDENCE.md` F-008 (the check script is kept with the source project) |
 
 ```
 npm test                  # decision tables, fail-closed checks, installer

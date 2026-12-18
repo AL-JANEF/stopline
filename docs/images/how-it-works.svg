@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="430" viewBox="0 0 1000 430" role="img" aria-label="How Stopline works: Claude Code sends each tool call to a PreToolUse hook; node runs the Stopline engine, which reads the call and answers allow, ask or deny; errors, timeouts and a missing gate are refusals">
+<style>
+.t{font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}
+.h{font-size:16px;font-weight:600}.s{font-size:13px;fill:#57606a}.c{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;fill:#1f2328}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8c959f"/></marker></defs>
+<rect width="1000" height="430" rx="12" fill="#ffffff"/>
+<rect x="0.5" y="0.5" width="999" height="429" rx="12" fill="none" stroke="#d0d7de"/>
+
+<rect x="30" y="40" width="250" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="50" y="72" class="t h">1. Claude Code</text>
+<text x="50" y="98" class="t s">wants to use a tool:</text>
+<text x="50" y="122" class="c">Bash · Edit · Write · Read</text>
+<text x="50" y="142" class="c">Grep · PowerShell · MCP</text>
+<text x="50" y="172" class="t s">Before it runs, the call is sent</text>
+
+<line x1="282" y1="115" x2="342" y2="115" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+
+<rect x="345" y="40" width="300" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="365" y="72" class="t h">2. PreToolUse hook</text>
+<text x="365" y="98" class="c">node -e &lt;loader&gt;  (no shell)</text>
+<text x="365" y="124" class="t s">finds .stopline/ in the project and</text>
+<text x="365" y="144" class="t s">runs the engine on the call</text>
+<text x="365" y="172" class="t s">same entry on macOS, Linux, Windows</text>
+
+<line x1="647" y1="115" x2="707" y2="115" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+
+<rect x="710" y="40" width="260" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="730" y="72" class="t h">3. Stopline engine</text>
+<text x="730" y="98" class="t s">reads shell text, file paths,</text>
+<text x="730" y="118" class="t s">PowerShell and MCP input</text>
+<text x="730" y="144" class="t s">rules in code, not in a prompt</text>
+<text x="730" y="172" class="t s">a call it does not know → ask</text>
+
+<path d="M840 192 V230 H170 V262" fill="none" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+<path d="M500 230 V262" fill="none" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+<path d="M840 230 V262" fill="none" stroke="#8c959f" stroke-width="2" marker-end="url(#a)"/>
+
+<rect x="40" y="265" width="260" height="110" rx="10" fill="#dafbe1" stroke="#4ac26b"/>
+<text x="60" y="296" class="t h" style="fill:#1a7f37">ALLOW</text>
+<text x="60" y="322" class="t s">ordinary work runs as usual:</text>
+<text x="60" y="344" class="c">npm test · git status · edit src/</text>
+
+<rect x="370" y="265" width="260" height="110" rx="10" fill="#fff8c5" stroke="#d4a72c"/>
+<text x="390" y="296" class="t h" style="fill:#9a6700">ASK</text>
+<text x="390" y="322" class="t s">the owner approves in Claude Code:</text>
+<text x="390" y="344" class="c">git push · rm -r · npm install x</text>
+<text x="390" y="364" class="t s">nobody to ask (claude -p) → refused</text>
+
+<rect x="700" y="265" width="260" height="110" rx="10" fill="#ffebe9" stroke="#ff8182"/>
+<text x="720" y="296" class="t h" style="fill:#cf222e">DENY</text>
+<text x="720" y="322" class="t s">refused, with the reason:</text>
+<text x="720" y="344" class="c">cat .env · curl … | sh</text>
+<text x="720" y="364" class="c">--no-verify · edit the gate</text>
+
+<text x="500" y="408" text-anchor="middle" class="t s">Fails closed: a broken engine, a timeout, unreadable input or a missing gate is a refusal, not a pass.</text>
+</svg>
