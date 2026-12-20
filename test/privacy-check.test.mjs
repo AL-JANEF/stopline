@@ -194,6 +194,9 @@ test('every message in a chain of tags is read, and a tag on a file is refused',
     const all = run(dir, ['--all'], { names, gitleaks: none });
     assert.equal(all.status, 1);
     assert.match(all.stderr, /points at a blob/);
+    git(dir, 'tag', '-d', 'file');
+    git(dir, 'tag', 'bare', blob); // a lightweight tag: the ref itself names the file
+    assert.match(run(dir, ['--all'], { names, gitleaks: none }).stderr, /refs\/tags\/bare points at a blob/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
