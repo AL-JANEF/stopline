@@ -76,8 +76,7 @@ Its refusals do not depend on standard output (exit 2).
 **PF-08 PreToolUse decisions.** DOC (hooks, "PreToolUse decision control"; permissions, "Precedence among rules,
 hooks, and mods"). `hookSpecificOutput` with `hookEventName: "PreToolUse"`, `permissionDecision` (`allow`, `deny`,
 `ask`, `defer`), `permissionDecisionReason`, `updatedInput`, `additionalContext`. Between several hooks:
-deny > defer > ask > allow. The reason of a deny is shown to Claude; of an ask, to the user. `defer` is meant for integrations that run `claude -p`; returned for a call in the main conversation of an interactive terminal session, the call goes through the normal permission flow. Deny and ask permission rules
-are evaluated whatever a hook returns; a hook that exits 2 blocks before rules are evaluated, so it also beats an
+deny > defer > ask > allow. The reason of a deny is shown to Claude; of an ask, to the user. `defer` is meant for integrations that run `claude -p`; returned for a call in the main conversation of an interactive terminal session, the call goes through the normal permission flow. In a `-p` run where no one can answer, an ask is denied and Claude reads the reason (hooks, `permissionDecisionReason`). Deny and ask permission rules are evaluated whatever a hook returns; a hook that exits 2 blocks before rules are evaluated, so it also beats an
 allow rule. Top-level `decision`/`reason` are deprecated for PreToolUse.
 
 **PF-09 Timeouts and failures: the platform fails open by default.** DOC (hooks, "Timeouts", "Block the action when

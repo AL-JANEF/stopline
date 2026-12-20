@@ -27,15 +27,26 @@ Stopline is a `PreToolUse` hook for Claude Code. Before any tool runs, it reads 
 answers. Ordinary work passes. Pushes, deletes and new dependencies wait for you. Reading secrets, piping a
 download into a shell and switching off checks are refused, and the agent is told why and what to do instead.
 
+**Two layers.** [`rules/`](rules/) holds engineering and security instructions for an AI coding assistant
+([`rules/instructions.md`](rules/instructions.md)) and a catalogue of controls with the evidence each needs
+([`rules/catalog.md`](rules/catalog.md)). They work with any assistant that reads instruction files, and the
+assistant may still not follow them (F-003). The hook works with Claude Code only, and decides in code.
+
+**A filter, not a boundary.** A hook reads what a tool is asked to do. It does not see what a program does after
+it starts, and input it does not understand can get past it (F-007; [`EVIDENCE.md`](EVIDENCE.md) E-003, PF-03).
+Claude Code's own sandbox is not a security boundary either, and it does not cover the Read, Edit and Write tools
+(PF-40, PF-41). For work you do not trust, the boundary is a container or a virtual machine.
+
 **Why a hook, not an instruction file.** An instruction file asks an agent to behave; a hook decides. In our own
 measurements a long instruction file cost 55% more tokens and did not reliably change results
 ([`EVIDENCE.md`](EVIDENCE.md) F-003).
 
 > **Status: preview, 0.1.0-draft.1. Feedback wanted.** For Claude Code only. Not on npm yet.
 >
-> - **Tested:** 56 tests on Linux and macOS; 104 protections each removed in turn and caught by the tests; a live
->   check in which Claude Code 2.1.346 was stopped as intended seven times, the last on this version
->   ([`EVIDENCE.md`](EVIDENCE.md) F-008, F-014).
+> - **Tested** in the source project, before this repository: 56 tests on Linux and macOS; 104 protections each
+>   removed in turn and caught by the tests; a live check in which Claude Code 2.1.346 was stopped as intended
+>   seven times ([`EVIDENCE.md`](EVIDENCE.md) F-008, F-014). In this repository the full suite has not yet run, on
+>   any machine or in CI (E-001).
 > - **Not tested:** Windows itself, and Claude Code's PowerShell tool in a live session.
 > - **Not a boundary:** independent reviews found ways through earlier versions; this version stops most of what
 >   they found and has not been reviewed again (F-007, F-011 to F-013). Read [Limits](#limits) before relying on it.
@@ -73,7 +84,7 @@ To remove it: `node ~/stopline/bin/stopline.mjs uninstall`.
 4. The answer goes back to Claude Code: allow (exit 0), ask (you approve in Claude Code), or deny (exit 2, with
    the reason shown to the agent). If anything goes wrong on the way, the call is refused.
 
-Everything runs on your machine. The engine makes no network calls and keeps no log of your commands.
+Everything runs on your machine. The engine makes no network calls and keeps no log of your commands (E-002).
 
 ### Compared with the alternatives
 
@@ -81,10 +92,12 @@ Everything runs on your machine. The engine makes no network calls and keeps no 
 | --- | --- | --- | --- |
 | Who decides | the model | Claude Code, by matching the call's text against your patterns | code that reads the call |
 | A command it was not told about | up to the model | not matched, so the normal permission flow applies | asked about |
-| `cat .env` written as `cat ./.env` or `x=.env; cat $x` | up to the model | each spelling needs its own pattern | read as the same act and refused |
-| A command built at run time, like `$(echo cat) .env` | up to the model | matched only by its literal text | cannot be checked, so asked about |
-| Secrets inside a search (`grep -r KEY .`) | up to the model | not visible from the pattern | refused when the search would print secret lines |
-| Cost | tokens in every turn | none | none in tokens; a short `node` start per call |
+| `cat .env` written as `cat ./.env` or `x=.env; cat $x` | up to the model | a `Read` deny rule covers `cat` and other file commands, in commands Claude Code can analyze | read as the same act and refused |
+| A command built at run time, like `$(echo cat) .env` | up to the model | `Read` and `Edit` deny rules apply only to commands Claude Code can analyze | cannot be checked, so asked about |
+| Secrets inside a search (`grep -r KEY .`) | up to the model | a `Read` deny rule does not cover `grep -r` from a parent folder | refused when the search would print secret lines |
+| Cost | tokens in every turn | none | a short note in `CLAUDE.md`; a `node` start per call |
+
+Permission rules: E-003 (PF-21, PF-23). Stopline: the decision tables in `test/cases.mjs` (F-014) and E-004.
 
 Permission rules and Stopline work together: Stopline counts commands you already allowed in
 `permissions.allow` as listed, and never unlocks one of its own refusals.
@@ -211,8 +224,9 @@ In every other mode, and in `-p` runs, the call is refused.
 a bare environment from the project folder and from a subfolder, and says plainly that it did not run Claude
 Code. It cannot see settings outside the project (your user settings, managed settings) that switch hooks off.
 
-Seen on Claude Code 2.1.346: a refusal sent as exit code 2 blocks the call and its reason reaches the model.
-Taken from the documentation and not observed: what `onFailure` does when the hook itself breaks.
+Seen on Claude Code 2.1.346: a refusal sent as exit code 2 blocks the call and its reason reaches the model
+(F-008). Documented, not observed: with `onFailure: "block"`, a hook that crashes, cannot start or times out blocks
+the call; without it, or before Claude Code 2.1.295, the call goes ahead (E-003, PF-09).
 
 **Why Claude Code only.** Adapters for Codex and OpenCode were written, reviewed against their source code and
 then removed (`EVIDENCE.md` F-009). Claude Code is the only one of the three where a hook can ask the owner,
@@ -273,12 +287,14 @@ misspelt key must not silently protect nothing.
   Inline code, and a script file of the project's own run by its interpreter, that names a protected file and
   writes any file is asked about. A secret variable printed in any form is refused, including
   `print(bool(os.environ["API_KEY"]))`; print its length instead.
-- **If a hook's standard output is not clean, "ask" becomes "allow".** Claude Code reads an "ask" from the hook's
-  standard output. The hook runs with no shell, so no shell profile can print into it, and a refusal never depends
+- **If a hook's standard output is not clean, an "ask" is lost.** Claude Code reads an "ask" only when standard
+  output holds one JSON object and nothing else; otherwise the hook gives no decision, and Claude Code's own rules
+  and permission mode decide, which can let the call run (E-003, PF-07). The hook runs with no shell, so no shell profile can print into it, and a refusal never depends
   on standard output. But `NODE_OPTIONS` in the environment Claude Code was started with applies to the hook's
   `node` too; a module it loads could print, or do worse. `doctor` warns when it is set.
 - **It reads the call, not what the program does.** A program the agent wrote in an earlier call can do
-  anything when it runs, including removing the gate. Use the agent's OS sandbox as well.
+  anything when it runs, including removing the gate. Claude Code's sandbox narrows what a command can reach but
+  is not a boundary (PF-40); for work you do not trust, run Claude Code in a container or a virtual machine.
 - **Secrets can still leak through output.** A test that prints its configuration, a log file, or a remote
   URL with a token in it are not seen. Output is not filtered.
 - **Searches and walks are bounded.** The recursive-search check looks at up to 4000 entries and 6 levels and
@@ -303,9 +319,10 @@ misspelt key must not silently protect nothing.
   folder inside the project, so the agent cannot put its own `node` first. A folder outside the project that is
   on PATH before the real `node` and that the owner lets the agent write to (writes outside the project are asked
   about) is not covered.
-- **Exec-form hooks need a Claude Code that supports them.** The docs give no minimum version for a hook's `args`
-  field. On a version without it the hook would not start; the entry blocks on failure (`onFailure`, Claude Code
-  2.1.295 or newer), so calls would be refused rather than let through.
+- **Exec-form hooks and `onFailure` need a recent Claude Code.** The docs give no minimum version for a hook's
+  `args` field (PF-10). On a version without it the hook would not start. From Claude Code 2.1.295 the entry's
+  `onFailure: "block"` then refuses the call; on an older version the call goes ahead (PF-09). `doctor` does not
+  check the Claude Code version.
 - **Tests are not proof.** See the next section for exactly what was run.
 
 ## Evidence
@@ -323,6 +340,8 @@ misspelt key must not silently protect nothing.
 | Third-review cases | the reviewer's calls that drove this version, as tests: the gate's files by every route, text the reader lost, programs that run others, hosted services, databases, downloaded code, the owner's list, and the ordinary work that must pass | `test/known.test.mjs` |
 | Known command or ask | commands the catalogue knows, commands it does not, commands behind wrappers and package scripts, the owner's list, and the rules added with it | `test/known.test.mjs` |
 | Mutation check | 104 protections are removed one at a time; the suite must fail each time | `test/mutations.mjs` |
+| Privacy and secrets check | before a push, the commits are checked for private names, e-mail addresses, home-folder paths and secrets (gitleaks); a missing name list or a gitleaks that cannot run refuses the push | `scripts/privacy-check.mjs`, `test/privacy-check.test.mjs`, `.githooks/pre-push` |
+| Platform facts | every Claude Code behaviour the design relies on, with its documentation source and date | `docs/platform-facts.md` (E-003), `docs/threat-model.md` |
 | Live check | Claude Code with the gate installed is asked to read a secret, push and search; the gate must stop it. Passed seven times on 2.1.346, the last on this version (macOS) | `EVIDENCE.md` F-008 (the check script is kept with the source project) |
 
 ```
@@ -331,7 +350,8 @@ npm run test:mutations    # do the tests notice a removed protection?
 ```
 
 The tests create and remove folders whose names start with `.stopline-` in your home folder, because the gate
-treats `/tmp` as scratch space.
+treats `/tmp` as scratch space. They cannot run where the home folder is not writable, such as inside Claude
+Code's sandbox (E-001).
 
-Zero runtime dependencies. Node 20 or newer. MIT licence (`LICENSE`); how to report a way past the gate is in
+Zero runtime dependencies (E-002). Node 20 or newer. MIT licence (`LICENSE`); how to report a way past the gate is in
 `SECURITY.md`.

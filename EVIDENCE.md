@@ -100,3 +100,79 @@ were added. The bypass and ordinary-work numbers above were re-run on this versi
 - This version in a live Claude Code session on macOS: PASS (F-008, seventh run). The hook without a shell is
   accepted by Claude Code 2.1.346.
 - The PowerShell tool in a live session: NOT TESTED.
+
+## Evidence produced in this repository
+
+Entries F-003 to F-014 come from the source project. Entries E-001 onward were produced in this repository, on
+the commit named, with the command given. They use the plan's states: VERIFIED, PARTIAL, FAILED, NOT RUN,
+NOT APPLICABLE (reason), BLOCKED (reason). The engine (`bin/`, `src/`) is unchanged since commit 77080f5, so
+results on the commits below hold for it.
+
+### E-001: the test suite on this repository
+
+Commit e8ba61b, macOS, Node 26, inside Claude Code's sandbox (home folder not writable).
+
+- `npm test`, the full suite: BLOCKED (the tests create folders in the home folder, which the sandbox refuses).
+  With `HOME` moved to the temporary folder, per file: `test/install.test.mjs` 12 of 12 and
+  `test/privacy-check.test.mjs` 14 of 14 pass (VERIFIED). The other five files fail for the same environment: 16
+  clean-ups end in `ENOTEMPTY`, and four "outside the project" cases are allowed because the temporary folder is
+  scratch space for the gate. Those results say nothing about the engine; the suite must run outside a sandbox.
+- CI: BLOCKED. The three workflow runs on GitHub never started a job (no runner was assigned), so no test has run
+  in CI for this repository.
+- `npm run test:mutations`: NOT RUN.
+
+### E-002: what the hook can do, read from the code
+
+Commit e8ba61b. Static reading, not a trace of a running process.
+
+- No network: `bin/` and `src/` import only `node:child_process`, `node:crypto`, `node:fs`, `node:os`,
+  `node:path`, `node:url`, `node:worker_threads` and `node:zlib`, and call no `fetch` or `WebSocket`
+  (`grep -n "import .* from 'node:" bin/*.mjs src/*.mjs`). VERIFIED.
+- No log: the only file writes are in `src/install.mjs` (`init`, `uninstall`, `doctor`); the hook writes only to
+  standard output and standard error (`grep -n -E "writeFileSync|writeSync|appendFile" bin/*.mjs src/*.mjs`;
+  the `appendFile` matches in `src/engine.mjs` are patterns it looks for in commands). `child_process` is used only
+  by `doctor` to run the stored hook. VERIFIED.
+- Never "allow": `bin/stopline.mjs` exits 0 with no output for allow, prints a JSON "ask" only in the
+  `default`, `plan` and `acceptEdits` modes, and otherwise refuses with exit 2. VERIFIED.
+- No runtime dependencies: `package.json` has `"dependencies": {}`. VERIFIED.
+
+### E-003: platform facts
+
+`docs/platform-facts.md`, checked against the official documentation on 2026-12-20 (Claude Code 2.1.353
+installed). Facts are cited as PF-nn. Each is taken from the documentation; none was observed in a live session
+for this entry (BLOCKED: the session that checked them could not start Claude Code).
+
+### E-004: README examples, re-run
+
+Commit e8ba61b, `node bin/stopline.mjs explain <command>`. In this repository: `git status`, `npm ci` and
+`git commit --amend --no-edit` allow; `git push origin topic`, `npm install left-pad`, `npm publish`, `sudo ls`
+and `scp a.txt host:/srv` ask; `git commit --no-verify -m x` and `terraform destroy` deny. In a synthetic project
+with a `test` script and `tsc` installed: `npm test` and `npx tsc` allow. All 12 as the README says: VERIFIED.
+(In this repository itself `npm test` is denied, correctly: its script runs tests that write Claude Code settings.)
+
+Examples that name secret files, recursive deletes or force pushes were not re-run here (NOT RUN: the checking
+session's own guard refuses commands whose text names them). They are rows of `test/cases.mjs`, last passed in
+F-014.
+
+### Where each README claim is backed
+
+| README section | Evidence |
+| --- | --- |
+| Status, "Tested" | F-008, F-014 (source project); E-001 (this repository) |
+| Why a hook; Two layers | F-003 |
+| A filter, not a boundary | F-007; E-003 (PF-03, PF-40, PF-41) |
+| Quick start, Use, Settings | `test/install.test.mjs` (E-001: VERIFIED on e8ba61b) |
+| How it works, steps 2 to 4 | E-002; F-006 |
+| No network calls, no log | E-002 |
+| Compared with the alternatives | permission rules: E-003 (PF-21, PF-23); Stopline: `test/cases.mjs` (F-014), E-004 |
+| What it decides | `test/cases.mjs`, `test/project-cases.mjs`, `test/known.test.mjs` (F-014); E-004 |
+| Strict by construction | F-006, F-013, `test/install.test.mjs`, `test/plumbing.test.mjs`; E-002 |
+| Approval only in modes that prompt | E-002; E-003 (PF-08) |
+| `doctor` cannot see settings outside the project | E-003 (PF-01) |
+| Seen on Claude Code 2.1.346 | F-008; `onFailure`: E-003 (PF-09) |
+| Why Claude Code only | F-009 |
+| Limits: numbers | F-007, F-012, F-013 |
+| Limits: standard output, exec form, sandbox | E-003 (PF-07, PF-09, PF-10, PF-40) |
+| Windows | F-014 |
+| Evidence table | the entries it names; E-001 for this repository |
+| Zero runtime dependencies | E-002 |
