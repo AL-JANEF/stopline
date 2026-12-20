@@ -79,8 +79,19 @@ function scanCommit(sha, names, cwd) {
   return out;
 }
 
-const scanTag = (sha, ref, names, cwd) =>
-  scanText(git(['cat-file', 'tag', sha], cwd), names).map((f) => ({ sha, where: `tag ${ref}`, ...f }));
+// A tag can point at another tag: every message in the chain is read. A chain that ends on anything but a commit (a
+// tree or a file) is refused, because its content would not be checked.
+function scanTag(sha, ref, names, cwd) {
+  const out = [];
+  for (let at = sha; ;) {
+    const type = git(['cat-file', '-t', at], cwd).trim();
+    if (type === 'commit') return out;
+    if (type !== 'tag') throw new Error(`${ref} points at a ${type}, whose content this check does not read`);
+    const body = git(['cat-file', 'tag', at], cwd);
+    for (const f of scanText(body, names)) out.push({ sha: at, where: `tag ${ref}`, ...f });
+    at = /^object ([0-9a-f]+)$/m.exec(body)[1];
+  }
+}
 
 const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const isZero = (s) => /^0+$/.test(s);
@@ -88,8 +99,8 @@ const isZero = (s) => /^0+$/.test(s);
 // What a run checks: sets of commits (rev-list arguments, also given to gitleaks as --log-opts) and annotated tags.
 function targets(argv, stdin, cwd) {
   if (argv[0] === '--all' && argv.length === 1) {
-    const tags = git(['for-each-ref', '--format=%(objectname) %(objecttype) %(refname)', 'refs/tags'], cwd).split('\n')
-      .map((l) => l.split(' ')).filter(([, type]) => type === 'tag').map(([sha, , ref]) => ({ sha, ref }));
+    const tags = git(['for-each-ref', '--format=%(objectname) %(objecttype) %(refname)'], cwd).split('\n')
+      .map((l) => l.split(' ')).filter(([sha, type]) => sha && type !== 'commit').map(([sha, , ref]) => ({ sha, ref }));
     return { sets: [['--all']], tags };
   }
   if (argv[0] === '--range' && argv.length === 2) return { sets: [[argv[1]]], tags: [] };
@@ -99,7 +110,7 @@ function targets(argv, stdin, cwd) {
     const [localRef, localSha, , remoteSha, extra] = line.trim().split(/\s+/);
     if (!SHA.test(localSha ?? '') || !SHA.test(remoteSha ?? '') || extra !== undefined) throw new Error('unreadable pre-push line from git');
     if (isZero(localSha)) continue; // deleting a remote ref sends no content
-    if (git(['cat-file', '-t', localSha], cwd).trim() === 'tag') tags.push({ sha: localSha, ref: localRef });
+    if (git(['cat-file', '-t', localSha], cwd).trim() !== 'commit') tags.push({ sha: localSha, ref: localRef });
     // A new ref: everything this remote's tracking refs do not hold. Pushed to a URL instead of a named remote, no
     // tracking ref matches, so every reachable commit is checked.
     if (isZero(remoteSha)) { sets.push([localSha, '--not', `--remotes=${argv[1]}`]); continue; }
@@ -124,7 +135,7 @@ export function main(argv, stdin = '', cwd = process.cwd()) {
   try { ({ sets, tags } = targets(argv, stdin, cwd)); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
   let findings = 0; let checked = 0; let failed = false;
   const report = (f) => { findings++; process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${f.where}: ${f.kind} (${f.detail})\n`); };
-  for (const t of tags) scanTag(t.sha, t.ref, names, cwd).forEach(report);
+  try { for (const t of tags) scanTag(t.sha, t.ref, names, cwd).forEach(report); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
   const top = git(['rev-parse', '--show-toplevel'], cwd).trim();
   for (const revs of sets) {
     let shas;

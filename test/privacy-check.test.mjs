@@ -175,6 +175,28 @@ test('added lines that start with "++", files behind a textconv driver and annot
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('every message in a chain of tags is read, and a tag on a file is refused', () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const none = path.join(dir, 'no-such-gitleaks');
+    commit(dir, 'a.txt', 'hello\n');
+    git(dir, 'tag', '-a', 'inner', '-m', 'note on zorblax');
+    git(dir, 'tag', '-a', 'outer', '-m', 'clean', 'inner');
+    git(dir, 'tag', '-d', 'inner'); // the inner message is now reachable only through outer
+    const outer = git(dir, 'rev-parse', 'refs/tags/outer');
+    assert.match(run(dir, ['--all'], { names, gitleaks: none }).stdout, /tag refs\/tags\/outer: private name/);
+    const push = run(dir, ['pre-push', 'origin', 'url'], { names, gitleaks: none, input: `refs/tags/outer ${outer} refs/tags/outer ${ZERO}\n` });
+    assert.match(push.stdout, /tag refs\/tags\/outer: private name/);
+    git(dir, 'tag', '-d', 'outer');
+    const blob = git(dir, 'hash-object', '-w', 'a.txt');
+    git(dir, 'tag', '-a', 'file', '-m', 'clean', blob);
+    const all = run(dir, ['--all'], { names, gitleaks: none });
+    assert.equal(all.status, 1);
+    assert.match(all.stderr, /points at a blob/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a clean history passes when gitleaks also passes', { skip: !hasGitleaks && 'gitleaks is not installed' }, () => {
   const dir = repo();
   try {
