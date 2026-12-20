@@ -1,0 +1,152 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { parseNames, scanText } from '../scripts/privacy-check.mjs';
+
+// All names, people and hosts below are synthetic. Addresses and home paths that must be flagged are put together
+// at run time, so this file itself passes the check it tests.
+const WHO = 'jdoe';
+const SCRIPT = path.resolve('scripts/privacy-check.mjs');
+const hasGitleaks = spawnSync('gitleaks', ['version'], { encoding: 'utf8' }).status === 0;
+const ZERO = '0'.repeat(40);
+
+const git = (cwd, ...args) => {
+  const r = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+const repo = () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stopline-privacy-')));
+  git(dir, 'init', '-q', '-b', 'main');
+  return dir;
+};
+const commit = (dir, file, text, message = 'change', extra = []) => {
+  fs.writeFileSync(path.join(dir, file), text);
+  git(dir, 'add', file);
+  git(dir, ...extra, 'commit', '-q', '-m', message);
+  return git(dir, 'rev-parse', 'HEAD');
+};
+const namesFile = (dir, lines) => {
+  const f = path.join(dir, '.names.txt'); // never committed by the tests
+  fs.writeFileSync(f, lines.join('\n'));
+  return f;
+};
+const run = (cwd, args, { names, gitleaks, input } = {}) => spawnSync(process.execPath, [SCRIPT, ...args], {
+  cwd, input, encoding: 'utf8',
+  env: { ...process.env, STOPLINE_PRIVATE_NAMES: names ?? path.join(cwd, 'no-such-list.txt'), ...(gitleaks ? { STOPLINE_GITLEAKS: gitleaks } : {}) },
+});
+
+test('the name list skips blanks and comments and keeps each entry\'s line number', () => {
+  assert.deepEqual(parseNames('# private\n\n  Acme Widgets  \nzorblax\n'), [{ line: 3, value: 'acme widgets' }, { line: 4, value: 'zorblax' }]);
+});
+
+test('a listed name is found in any case or Unicode form, and the finding names the list line, not the name', () => {
+  const names = parseNames('# x\nZorblax\n');
+  const found = scanText('see ＺＯＲＢＬＡＸ-api for details', names);
+  assert.deepEqual(found, [{ kind: 'private name', detail: 'entry on line 2 of the list' }]);
+  assert.deepEqual(scanText('nothing here', names), []);
+});
+
+test('an e-mail address is flagged unless it is a placeholder or a no-reply address', () => {
+  const kinds = (t) => scanText(t, []).map((f) => f.kind);
+  assert.deepEqual(kinds(`write to jane.doe@${'corp-internal'}.io`), ['e-mail address']);
+  for (const ok of ['a@example.com', 'x@test.example.org', '12345+someone@users.noreply.github.com', 'noreply@anthropic.com', 'noreply@github.com']) {
+    assert.deepEqual(kinds(ok), [], ok);
+  }
+});
+
+test('a home folder path is flagged unless its user name is a placeholder', () => {
+  const kinds = (t) => scanText(t, []).map((f) => f.kind);
+  assert.deepEqual(kinds(`/Users/${WHO}/work/app`), ['home folder path']);
+  assert.deepEqual(kinds(`C:\\Users\\${WHO}\\proj`), ['home folder path']);
+  assert.deepEqual(kinds(`/home/${WHO}/.bashrc`), ['home folder path']);
+  for (const ok of ['/Users/x/.ssh/id_rsa', 'C:\\Users\\me\\proj\\.env', '/c/Users/me', '/home/user/project', '/home/runner/work']) {
+    assert.deepEqual(kinds(ok), [], ok);
+  }
+});
+
+test('without a name list the check refuses to pass', () => {
+  const dir = repo();
+  try {
+    commit(dir, 'a.txt', 'hello\n');
+    const r = run(dir, ['--all']);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /name list/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an empty name list is refused too: it would protect nothing', () => {
+  const dir = repo();
+  try {
+    commit(dir, 'a.txt', 'hello\n');
+    const r = run(dir, ['--all'], { names: namesFile(dir, ['# only a comment', '']) });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /name list/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a listed name in a file, a commit message or an author address stops the push, and the output does not repeat it', () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const inFile = commit(dir, 'notes.md', 'client: Zorblax\n');
+    const inMessage = commit(dir, 'b.txt', 'b\n', 'work for zorblax');
+    const inAuthor = commit(dir, 'c.txt', 'c\n', 'plain', ['-c', 'user.email=dev@zorblax.example']);
+    const r = run(dir, ['--all'], { names, gitleaks: path.join(dir, 'no-such-gitleaks') });
+    assert.equal(r.status, 1);
+    const out = r.stdout + r.stderr;
+    assert.ok(out.includes(inFile.slice(0, 7)) && out.includes('notes.md'), out);
+    assert.ok(out.includes(inMessage.slice(0, 7)), out);
+    assert.ok(out.includes(inAuthor.slice(0, 7)), out);
+    assert.ok(!/zorblax/i.test(out), 'the private name must not be printed');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('when gitleaks cannot run, the check refuses to pass', () => {
+  const dir = repo();
+  try {
+    commit(dir, 'a.txt', 'hello\n');
+    const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']), gitleaks: path.join(dir, 'no-such-gitleaks') });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /gitleaks/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an unreadable pre-push line is refused', () => {
+  const dir = repo();
+  try {
+    commit(dir, 'a.txt', 'hello\n');
+    const r = run(dir, ['pre-push', 'origin', 'url'], { names: namesFile(dir, ['zorblax']), input: 'garbage\n' });
+    assert.equal(r.status, 1);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('pre-push checks only the commits the remote does not have yet', { skip: !hasGitleaks && 'gitleaks is not installed' }, () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const old = commit(dir, 'old.md', 'zorblax\n');
+    git(dir, 'update-ref', 'refs/remotes/origin/main', old);
+    const fresh = commit(dir, 'new.md', 'clean\n');
+    const line = (remote) => `refs/heads/main ${fresh} refs/heads/main ${remote}\n`;
+    assert.equal(run(dir, ['pre-push', 'origin', 'url'], { names, input: line(old) }).status, 0, 'an update scans old..new only');
+    assert.equal(run(dir, ['pre-push', 'origin', 'url'], { names, input: line(ZERO) }).status, 0, 'a new branch scans what no remote has');
+    assert.equal(run(dir, ['pre-push', 'origin', 'url'], { names, input: `(delete) ${ZERO} refs/heads/gone ${old}\n` }).status, 0, 'a delete pushes no content');
+    const dirty = commit(dir, 'later.md', 'zorblax again\n');
+    const r = run(dir, ['pre-push', 'origin', 'url'], { names, input: `refs/heads/main ${dirty} refs/heads/main ${old}\n` });
+    assert.equal(r.status, 1);
+    assert.ok((r.stdout + r.stderr).includes(dirty.slice(0, 7)));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a clean history passes when gitleaks also passes', { skip: !hasGitleaks && 'gitleaks is not installed' }, () => {
+  const dir = repo();
+  try {
+    commit(dir, 'a.txt', 'hello\n');
+    const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']) });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

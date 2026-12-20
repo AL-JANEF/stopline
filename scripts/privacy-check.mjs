@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+// Privacy and secrets check for commits before they leave this machine (STOPLINE-PLAN.md, rule 5).
+//
+//   node scripts/privacy-check.mjs pre-push <remote> <url>   as a git pre-push hook (reads git's ref lines on stdin)
+//   node scripts/privacy-check.mjs --range main..HEAD        the commits in a range
+//   node scripts/privacy-check.mjs --all                     every commit reachable from any ref
+//
+// Two checks, both required, both fail closed:
+// 1. Private names. Each commit's author and committer, message, changed file names and added lines are compared
+//    with a list of private names (projects, clients, people, user names, host names) kept OUTSIDE the repository:
+//    the file named by STOPLINE_PRIVATE_NAMES, or ~/.config/stopline/private-names.txt. One entry per line; blank
+//    lines and lines starting with # are skipped. Matching ignores case and Unicode form. A missing or empty list
+//    is a failure. E-mail addresses and home-folder paths are flagged without a list, except placeholders.
+//    Findings name the commit, the place and the list line, never the matched text.
+// 2. Secrets. gitleaks scans the same commits (STOPLINE_GITLEAKS overrides the program). If gitleaks cannot run,
+//    the check fails.
+// Exit 0 only when both checks ran and found nothing.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+const norm = (s) => s.normalize('NFKC').toLowerCase();
+
+export function parseNames(text) {
+  return text.split(/\r?\n/)
+    .map((raw, i) => ({ line: i + 1, value: norm(raw.trim()) }))
+    .filter((e) => e.value !== '' && !e.value.startsWith('#'));
+}
+
+const EMAIL = /[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/g;
+const ALLOWED_ADDRESSES = new Set(['noreply@anthropic.com', 'noreply@github.com']);
+const placeholderDomain = (d) => /(^|\.)example(\.(com|org|net))?$/.test(d) || d === 'users.noreply.github.com';
+const HOME_PATHS = [
+  /(?<![\w.-])\/(?:Users|home)\/([\w.-]+)/g, // /Users/name, /home/name
+  /\b[A-Za-z]:[\\/]+Users[\\/]+([\w.-]+)/g, // C:\Users\name, C:/Users/name
+  /(?<![\w.-])\/(?:cygdrive\/)?[a-z]\/Users\/([\w.-]+)/g, // Git Bash /c/Users/name, Cygwin
+];
+const PLACEHOLDER_USERS = new Set(['x', 'me', 'you', 'user', 'username', 'name', 'alice', 'bob', 'runner', 'example', 'someone', 'shared', 'public', 'default']);
+
+export function scanText(text, names) {
+  const found = [];
+  const t = norm(text);
+  for (const n of names) if (t.includes(n.value)) found.push({ kind: 'private name', detail: `entry on line ${n.line} of the list` });
+  for (const m of text.matchAll(EMAIL)) {
+    if (!ALLOWED_ADDRESSES.has(m[0].toLowerCase()) && !placeholderDomain(m[1].toLowerCase())) found.push({ kind: 'e-mail address', detail: 'address not shown' });
+  }
+  for (const re of HOME_PATHS) {
+    for (const m of text.matchAll(re)) if (!PLACEHOLDER_USERS.has(m[1].toLowerCase())) found.push({ kind: 'home folder path', detail: 'user name not shown' });
+  }
+  return found;
+}
+
+const BIG = 256 * 1024 * 1024;
+const git = (args, cwd) => {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: BIG });
+  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.error?.message || '').trim()}`);
+  return r.stdout;
+};
+
+function scanCommit(sha, names, cwd) {
+  const out = [];
+  const add = (where, text) => { for (const f of scanText(text, names)) out.push({ sha, where, ...f }); };
+  const [an, ae, cn, ce, ...message] = git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce%n%B', sha], cwd).split('\n');
+  add('author/committer', [an, ae, cn, ce].join('\n'));
+  add('commit message', message.join('\n'));
+  let file = '(unknown file)';
+  for (const line of git(['show', '--format=', '--text', '--no-color', '--no-ext-diff', '-p', sha], cwd).split('\n')) {
+    const header = /^diff --(?:git|cc|combined) (.*)$/.exec(line);
+    if (header) { file = header[1].replace(/^a\/.* b\//, ''); add(`file name ${file}`, header[1]); continue; }
+    if (line.startsWith('+') && !line.startsWith('+++')) add(file, line.slice(1));
+  }
+  return out;
+}
+
+const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+const isZero = (s) => /^0+$/.test(s);
+
+// Each target is one set of commits: rev-list arguments, and the same as gitleaks --log-opts.
+function targets(argv, stdin, cwd) {
+  if (argv[0] === '--all' && argv.length === 1) return [['--all']];
+  if (argv[0] === '--range' && argv.length === 2) return [[argv[1]]];
+  if (argv[0] !== 'pre-push') throw new Error('usage: privacy-check.mjs pre-push <remote> <url> | --range <a..b> | --all');
+  const list = [];
+  for (const line of stdin.split(/\r?\n/).filter((l) => l.trim() !== '')) {
+    const [, localSha, , remoteSha, extra] = line.trim().split(/\s+/);
+    if (!SHA.test(localSha ?? '') || !SHA.test(remoteSha ?? '') || extra !== undefined) throw new Error('unreadable pre-push line from git');
+    if (isZero(localSha)) continue; // deleting a remote ref sends no content
+    if (isZero(remoteSha)) { list.push([localSha, '--not', '--remotes']); continue; }
+    if (spawnSync('git', ['cat-file', '-e', `${remoteSha}^{commit}`], { cwd }).status !== 0) {
+      throw new Error(`the remote's ${remoteSha.slice(0, 7)} is not here, so the new commits cannot be told apart; fetch first`);
+    }
+    list.push([`${remoteSha}..${localSha}`]);
+  }
+  return list;
+}
+
+export function main(argv, stdin = '', cwd = process.cwd()) {
+  const say = (s) => process.stderr.write(`privacy-check: ${s}\n`);
+  const listPath = process.env.STOPLINE_PRIVATE_NAMES || path.join(os.homedir(), '.config', 'stopline', 'private-names.txt');
+  let names = [];
+  try { names = parseNames(fs.readFileSync(listPath, 'utf8')); } catch { /* missing list: refused below */ }
+  if (names.length === 0) {
+    say(`no private-name list, or the list is empty (${listPath}). Keep the list outside the repository; set STOPLINE_PRIVATE_NAMES to use another file. Refusing.`);
+    return 1;
+  }
+  let sets;
+  try { sets = targets(argv, stdin, cwd); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+  let findings = 0; let checked = 0; let failed = false;
+  const top = git(['rev-parse', '--show-toplevel'], cwd).trim();
+  for (const revs of sets) {
+    let shas;
+    try { shas = git(['rev-list', ...revs], cwd).split('\n').filter(Boolean); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+    for (const sha of shas) {
+      checked++;
+      for (const f of scanCommit(sha, names, cwd)) {
+        findings++;
+        process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${f.where}: ${f.kind} (${f.detail})\n`);
+      }
+    }
+    if (shas.length === 0) continue;
+    const gitleaks = process.env.STOPLINE_GITLEAKS || 'gitleaks';
+    const g = spawnSync(gitleaks, ['git', top, '--redact', '--no-banner', '--exit-code', '1', '--log-opts', revs.join(' ')], { encoding: 'utf8', maxBuffer: BIG });
+    if (g.error || g.status !== 0) {
+      failed = true;
+      if (g.stdout) process.stderr.write(g.stdout);
+      if (g.stderr) process.stderr.write(g.stderr);
+      say(g.error ? `gitleaks could not run (${g.error.code}), so secrets were not checked` : `gitleaks reported leaks or failed (exit ${g.status})`);
+    }
+  }
+  if (findings > 0 || failed) {
+    say(`${checked} commit(s) checked: ${findings} privacy finding(s)${failed ? ', secrets check did not pass' : ''}. Refusing.`);
+    return 1;
+  }
+  say(`${checked} commit(s) checked: no private names, addresses or home paths; gitleaks found no leaks.`);
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+  try {
+    const stdin = process.argv[2] === 'pre-push' ? fs.readFileSync(0, 'utf8') : '';
+    process.exitCode = main(process.argv.slice(2), stdin);
+  } catch (e) {
+    process.stderr.write(`privacy-check: ${e.message}. Refusing.\n`);
+    process.exitCode = 1;
+  }
+}

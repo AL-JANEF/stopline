@@ -1,0 +1,4 @@
+#!/bin/sh
+# Privacy and secrets check before a push (STOPLINE-PLAN.md rule 5). Activate once per clone, by the owner:
+#   git config core.hooksPath .githooks
+exec node "$(git rev-parse --show-toplevel)/scripts/privacy-check.mjs" pre-push "$@"
