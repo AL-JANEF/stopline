@@ -142,6 +142,39 @@ test('pre-push checks only the commits the remote does not have yet', { skip: !h
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a new branch pushed to a second remote is checked against that remote, not against every remote', () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const old = commit(dir, 'old.md', 'zorblax\n');
+    git(dir, 'update-ref', 'refs/remotes/origin/main', old);
+    const r = run(dir, ['pre-push', 'mirror', 'url'], { names, gitleaks: path.join(dir, 'no-such-gitleaks'), input: `refs/heads/main ${old} refs/heads/main ${ZERO}\n` });
+    assert.equal(r.status, 1);
+    assert.ok(r.stdout.includes(`${old.slice(0, 7)} old.md`), 'origin has the commit; the mirror does not');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('added lines that start with "++", files behind a textconv driver and annotated tag messages are read', () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const none = path.join(dir, 'no-such-gitleaks');
+    const plus = commit(dir, 'counter.c', '++zorblax;\n');
+    fs.writeFileSync(path.join(dir, '.gitattributes'), '*.hid diff=hide\n');
+    git(dir, 'add', '.gitattributes');
+    git(dir, 'config', 'diff.hide.textconv', 'true'); // a textconv that prints nothing would hide the file's text
+    const hidden = commit(dir, 'secret.hid', 'zorblax\n');
+    git(dir, 'tag', '-a', 'v1', '-m', 'release for zorblax');
+    const all = run(dir, ['--all'], { names, gitleaks: none });
+    assert.ok(all.stdout.includes(`${plus.slice(0, 7)} counter.c`), all.stdout);
+    assert.ok(all.stdout.includes(`${hidden.slice(0, 7)} secret.hid`), all.stdout);
+    assert.match(all.stdout, /tag refs\/tags\/v1: private name/);
+    const tagSha = git(dir, 'rev-parse', 'refs/tags/v1');
+    const push = run(dir, ['pre-push', 'origin', 'url'], { names, gitleaks: none, input: `refs/tags/v1 ${tagSha} refs/tags/v1 ${ZERO}\n` });
+    assert.match(push.stdout, /tag refs\/tags\/v1: private name/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a clean history passes when gitleaks also passes', { skip: !hasGitleaks && 'gitleaks is not installed' }, () => {
   const dir = repo();
   try {

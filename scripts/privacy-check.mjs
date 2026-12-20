@@ -65,35 +65,50 @@ function scanCommit(sha, names, cwd) {
   const [an, ae, cn, ce, ...message] = git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce%n%B', sha], cwd).split('\n');
   add('author/committer', [an, ae, cn, ce].join('\n'));
   add('commit message', message.join('\n'));
-  let file = '(unknown file)';
-  for (const line of git(['show', '--format=', '--text', '--no-color', '--no-ext-diff', '-p', sha], cwd).split('\n')) {
+  // Raw text: no textconv or external diff driver may replace what is stored. Content lines are read only inside
+  // a hunk, so an added line that itself starts with "++" is not taken for a "+++ b/file" header. A merge's combined
+  // diff has one marker column per parent.
+  let file = '(unknown file)'; let width = 0;
+  for (const line of git(['show', '--format=', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '-p', sha], cwd).split('\n')) {
     const header = /^diff --(?:git|cc|combined) (.*)$/.exec(line);
-    if (header) { file = header[1].replace(/^a\/.* b\//, ''); add(`file name ${file}`, header[1]); continue; }
-    if (line.startsWith('+') && !line.startsWith('+++')) add(file, line.slice(1));
+    if (header) { file = header[1].replace(/^a\/.* b\//, ''); width = 0; add(`file name ${file}`, header[1]); continue; }
+    const hunk = /^(@@+) /.exec(line);
+    if (hunk) { width = hunk[1].length - 1; continue; }
+    if (width > 0 && line.slice(0, width).includes('+')) add(file, line.slice(width));
   }
   return out;
 }
 
+const scanTag = (sha, ref, names, cwd) =>
+  scanText(git(['cat-file', 'tag', sha], cwd), names).map((f) => ({ sha, where: `tag ${ref}`, ...f }));
+
 const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const isZero = (s) => /^0+$/.test(s);
 
-// Each target is one set of commits: rev-list arguments, and the same as gitleaks --log-opts.
+// What a run checks: sets of commits (rev-list arguments, also given to gitleaks as --log-opts) and annotated tags.
 function targets(argv, stdin, cwd) {
-  if (argv[0] === '--all' && argv.length === 1) return [['--all']];
-  if (argv[0] === '--range' && argv.length === 2) return [[argv[1]]];
-  if (argv[0] !== 'pre-push') throw new Error('usage: privacy-check.mjs pre-push <remote> <url> | --range <a..b> | --all');
-  const list = [];
+  if (argv[0] === '--all' && argv.length === 1) {
+    const tags = git(['for-each-ref', '--format=%(objectname) %(objecttype) %(refname)', 'refs/tags'], cwd).split('\n')
+      .map((l) => l.split(' ')).filter(([, type]) => type === 'tag').map(([sha, , ref]) => ({ sha, ref }));
+    return { sets: [['--all']], tags };
+  }
+  if (argv[0] === '--range' && argv.length === 2) return { sets: [[argv[1]]], tags: [] };
+  if (argv[0] !== 'pre-push' || !argv[1]) throw new Error('usage: privacy-check.mjs pre-push <remote> <url> | --range <a..b> | --all');
+  const sets = []; const tags = [];
   for (const line of stdin.split(/\r?\n/).filter((l) => l.trim() !== '')) {
-    const [, localSha, , remoteSha, extra] = line.trim().split(/\s+/);
+    const [localRef, localSha, , remoteSha, extra] = line.trim().split(/\s+/);
     if (!SHA.test(localSha ?? '') || !SHA.test(remoteSha ?? '') || extra !== undefined) throw new Error('unreadable pre-push line from git');
     if (isZero(localSha)) continue; // deleting a remote ref sends no content
-    if (isZero(remoteSha)) { list.push([localSha, '--not', '--remotes']); continue; }
+    if (git(['cat-file', '-t', localSha], cwd).trim() === 'tag') tags.push({ sha: localSha, ref: localRef });
+    // A new ref: everything this remote's tracking refs do not hold. Pushed to a URL instead of a named remote, no
+    // tracking ref matches, so every reachable commit is checked.
+    if (isZero(remoteSha)) { sets.push([localSha, '--not', `--remotes=${argv[1]}`]); continue; }
     if (spawnSync('git', ['cat-file', '-e', `${remoteSha}^{commit}`], { cwd }).status !== 0) {
       throw new Error(`the remote's ${remoteSha.slice(0, 7)} is not here, so the new commits cannot be told apart; fetch first`);
     }
-    list.push([`${remoteSha}..${localSha}`]);
+    sets.push([`${remoteSha}..${localSha}`]);
   }
-  return list;
+  return { sets, tags };
 }
 
 export function main(argv, stdin = '', cwd = process.cwd()) {
@@ -105,19 +120,18 @@ export function main(argv, stdin = '', cwd = process.cwd()) {
     say(`no private-name list, or the list is empty (${listPath}). Keep the list outside the repository; set STOPLINE_PRIVATE_NAMES to use another file. Refusing.`);
     return 1;
   }
-  let sets;
-  try { sets = targets(argv, stdin, cwd); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+  let sets; let tags;
+  try { ({ sets, tags } = targets(argv, stdin, cwd)); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
   let findings = 0; let checked = 0; let failed = false;
+  const report = (f) => { findings++; process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${f.where}: ${f.kind} (${f.detail})\n`); };
+  for (const t of tags) scanTag(t.sha, t.ref, names, cwd).forEach(report);
   const top = git(['rev-parse', '--show-toplevel'], cwd).trim();
   for (const revs of sets) {
     let shas;
     try { shas = git(['rev-list', ...revs], cwd).split('\n').filter(Boolean); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
     for (const sha of shas) {
       checked++;
-      for (const f of scanCommit(sha, names, cwd)) {
-        findings++;
-        process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${f.where}: ${f.kind} (${f.detail})\n`);
-      }
+      scanCommit(sha, names, cwd).forEach(report);
     }
     if (shas.length === 0) continue;
     const gitleaks = process.env.STOPLINE_GITLEAKS || 'gitleaks';
