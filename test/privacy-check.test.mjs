@@ -12,6 +12,8 @@ const WHO = 'jdoe';
 const SCRIPT = path.resolve('scripts/privacy-check.mjs');
 const hasGitleaks = spawnSync('gitleaks', ['version'], { encoding: 'utf8' }).status === 0;
 const needsGitleaks = { skip: !hasGitleaks && 'gitleaks is not installed' };
+// Stands in for a gitleaks that finds nothing, where a test is about names: labels are printed only when it passes.
+const PASSES = 'true';
 const ZERO = '0'.repeat(40);
 // Shaped like an access token, so gitleaks reports it; put together at run time, and it belongs to nothing.
 const FAKE = ['gh', 'p_', 'x7Kq2Lm9Zr4Tb8Wn3Vc6', 'Yd1Hf5Js0PgQeAuB'].join('');
@@ -109,7 +111,7 @@ test('a listed name in a file, a commit message or an author address stops the p
     const inFile = commit(dir, 'notes.md', 'client: Zorblax\n');
     const inMessage = commit(dir, 'b.txt', 'b\n', 'work for zorblax');
     const inAuthor = commit(dir, 'c.txt', 'c\n', 'plain', ['-c', 'user.email=dev@zorblax.example']);
-    const r = run(dir, ['--all'], { names, gitleaks: path.join(dir, 'no-such-gitleaks') });
+    const r = run(dir, ['--all'], { names, gitleaks: PASSES });
     assert.equal(r.status, 1);
     const out = r.stdout + r.stderr;
     assert.ok(out.includes(inFile.slice(0, 7)) && out.includes('notes.md'), out);
@@ -164,7 +166,7 @@ test('a new branch pushed to a second remote is checked against that remote, not
     const names = namesFile(dir, ['zorblax']);
     const old = commit(dir, 'old.md', 'zorblax\n');
     git(dir, 'update-ref', 'refs/remotes/origin/main', old);
-    const r = run(dir, ['pre-push', 'mirror', 'url'], { names, gitleaks: path.join(dir, 'no-such-gitleaks'), input: `refs/heads/main ${old} refs/heads/main ${ZERO}\n` });
+    const r = run(dir, ['pre-push', 'mirror', 'url'], { names, gitleaks: PASSES, input: `refs/heads/main ${old} refs/heads/main ${ZERO}\n` });
     assert.equal(r.status, 1);
     assert.ok(r.stdout.includes(`${old.slice(0, 7)} old.md`), 'origin has the commit; the mirror does not');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -174,19 +176,18 @@ test('added lines that start with "++", files behind a textconv driver and annot
   const dir = repo();
   try {
     const names = namesFile(dir, ['zorblax']);
-    const none = path.join(dir, 'no-such-gitleaks');
     const plus = commit(dir, 'counter.c', '++zorblax;\n');
     fs.writeFileSync(path.join(dir, '.gitattributes'), '*.hid diff=hide\n');
     git(dir, 'add', '.gitattributes');
     git(dir, 'config', 'diff.hide.textconv', 'true'); // a textconv that prints nothing would hide the file's text
     const hidden = commit(dir, 'secret.hid', 'zorblax\n');
     git(dir, 'tag', '-a', 'v1', '-m', 'release for zorblax');
-    const all = run(dir, ['--all'], { names, gitleaks: none });
+    const all = run(dir, ['--all'], { names, gitleaks: PASSES });
     assert.ok(all.stdout.includes(`${plus.slice(0, 7)} counter.c`), all.stdout);
     assert.ok(all.stdout.includes(`${hidden.slice(0, 7)} secret.hid`), all.stdout);
     assert.match(all.stdout, /tag refs\/tags\/v1: private name/);
     const tagSha = git(dir, 'rev-parse', 'refs/tags/v1');
-    const push = run(dir, ['pre-push', 'origin', 'url'], { names, gitleaks: none, input: `refs/tags/v1 ${tagSha} refs/tags/v1 ${ZERO}\n` });
+    const push = run(dir, ['pre-push', 'origin', 'url'], { names, gitleaks: PASSES, input: `refs/tags/v1 ${tagSha} refs/tags/v1 ${ZERO}\n` });
     assert.match(push.stdout, /tag refs\/tags\/v1: private name/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -195,24 +196,23 @@ test('every message in a chain of tags is read, and a tag on a file is refused',
   const dir = repo();
   try {
     const names = namesFile(dir, ['zorblax']);
-    const none = path.join(dir, 'no-such-gitleaks');
     commit(dir, 'a.txt', 'hello\n');
     git(dir, 'tag', '-a', 'inner', '-m', 'note on zorblax');
     git(dir, 'tag', '-a', 'outer', '-m', 'clean', 'inner');
     git(dir, 'tag', '-d', 'inner'); // the inner message is now reachable only through outer
     const outer = git(dir, 'rev-parse', 'refs/tags/outer');
-    assert.match(run(dir, ['--all'], { names, gitleaks: none }).stdout, /tag refs\/tags\/outer: private name/);
-    const push = run(dir, ['pre-push', 'origin', 'url'], { names, gitleaks: none, input: `refs/tags/outer ${outer} refs/tags/outer ${ZERO}\n` });
+    assert.match(run(dir, ['--all'], { names, gitleaks: PASSES }).stdout, /tag refs\/tags\/outer: private name/);
+    const push = run(dir, ['pre-push', 'origin', 'url'], { names, gitleaks: PASSES, input: `refs/tags/outer ${outer} refs/tags/outer ${ZERO}\n` });
     assert.match(push.stdout, /tag refs\/tags\/outer: private name/);
     git(dir, 'tag', '-d', 'outer');
     const blob = git(dir, 'hash-object', '-w', 'a.txt');
     git(dir, 'tag', '-a', 'file', '-m', 'clean', blob);
-    const all = run(dir, ['--all'], { names, gitleaks: none });
+    const all = run(dir, ['--all'], { names, gitleaks: PASSES });
     assert.equal(all.status, 1);
     assert.match(all.stderr, /points at a blob/);
     git(dir, 'tag', '-d', 'file');
     git(dir, 'tag', 'bare', blob); // a lightweight tag: the ref itself names the file
-    assert.match(run(dir, ['--all'], { names, gitleaks: none }).stderr, /refs\/tags\/bare points at a blob/);
+    assert.match(run(dir, ['--all'], { names, gitleaks: PASSES }).stderr, /\[withheld\] points at a blob/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -243,7 +243,6 @@ test('file names are read byte for byte: accented and Arabic names in NFC and NF
     const nfc = (s) => s.normalize('NFC'); const nfd = (s) => s.normalize('NFD');
     // Synthetic names: an accented Latin one, and an Arabic one whose first letter (alef with madda) has an NFD form.
     const names = namesFile(dir, ['# synthetic', nfc('Zorbécafé'), nfd('آزورا')]);
-    const none = path.join(dir, 'no-such-gitleaks');
     const raw = (...args) => git(dir, '-c', 'core.precomposeunicode=false', ...args); // keep NFD names as written
     const add = (file, message) => { fs.writeFileSync(path.join(dir, file), 'clean\n'); raw('add', '--', file); raw('commit', '-q', '-m', message); return git(dir, 'rev-parse', 'HEAD'); };
     add('plain.md', 'base');
@@ -257,7 +256,7 @@ test('file names are read byte for byte: accented and Arabic names in NFC and NF
     shas.renamed = git(dir, 'rev-parse', 'HEAD');
     raw('rm', '-q', '--', `notes-${nfc('zorbécafé')}.md`); raw('commit', '-q', '-m', 'six');
     const deleted = git(dir, 'rev-parse', 'HEAD');
-    const r = run(dir, ['--all'], { names, gitleaks: none });
+    const r = run(dir, ['--all'], { names, gitleaks: PASSES });
     const lines = r.stdout.split('\n');
     for (const [what, sha] of Object.entries(shas)) {
       assert.ok(lines.some((l) => l.includes(sha.slice(0, 7)) && /file name/.test(l) && /private name/.test(l)), `${what}: ${r.stdout}`);
@@ -272,7 +271,6 @@ test('no output names what matched: file names, tag names and refusals are redac
   try {
     const arabic = 'آزورا';
     const names = namesFile(dir, ['zorblax', arabic]);
-    const none = path.join(dir, 'no-such-gitleaks');
     const inName = commit(dir, 'zorblax-notes.md', 'clean\n');
     const raw = (...args) => git(dir, '-c', 'core.precomposeunicode=false', ...args);
     fs.writeFileSync(path.join(dir, `${arabic.normalize('NFD')}.md`), 'clean\n');
@@ -281,7 +279,7 @@ test('no output names what matched: file names, tag names and refusals are redac
     const address = `jdoe@${'corp-internal'}.io`;
     const inAddress = commit(dir, `contact-${address}.md`, 'clean\n');
     git(dir, 'tag', '-a', 'zorblax-1.0', '-m', 'clean');
-    const all = run(dir, ['--all'], { names, gitleaks: none });
+    const all = run(dir, ['--all'], { names, gitleaks: PASSES });
     const out = all.stdout + all.stderr;
     for (const sha of [inName, inArabic, inAddress]) assert.ok(all.stdout.includes(sha.slice(0, 7)), out);
     assert.match(all.stdout, /tag .*: private name/);
@@ -290,7 +288,7 @@ test('no output names what matched: file names, tag names and refusals are redac
     git(dir, 'tag', '-d', 'zorblax-1.0');
     const blob = git(dir, 'hash-object', '-w', 'zorblax-notes.md');
     git(dir, 'tag', 'zorblax-file', blob);
-    const refused = run(dir, ['--all'], { names, gitleaks: none });
+    const refused = run(dir, ['--all'], { names, gitleaks: PASSES });
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /points at a blob/);
     assert.deepEqual(leaks(refused.stdout + refused.stderr), [], refused.stderr);
@@ -302,13 +300,12 @@ test('a new branch is checked against what the push destination holds, not again
   const remotes = [];
   try {
     const names = namesFile(dir, ['zorblax']);
-    const none = path.join(dir, 'no-such-gitleaks');
     const old = commit(dir, 'old.md', 'zorblax\n');
     const fresh = commit(dir, 'new.md', 'clean\n');
     const holds = bare(dir, old); const empty = bare(dir); remotes.push(holds, empty);
     git(dir, 'remote', 'add', 'origin', holds);
     git(dir, 'fetch', '-q', 'origin'); // origin/main now holds old
-    const push = (url) => run(dir, ['pre-push', 'origin', url], { names, gitleaks: none, input: `refs/heads/topic ${fresh} refs/heads/topic ${ZERO}\n` });
+    const push = (url) => run(dir, ['pre-push', 'origin', url], { names, gitleaks: PASSES, input: `refs/heads/topic ${fresh} refs/heads/topic ${ZERO}\n` });
     const flagsOld = (r) => r.stdout.split('\n').some((l) => l.includes(`${old.slice(0, 7)} old.md`));
     const right = push(holds);
     assert.ok(!flagsOld(right), `the destination holds old: ${right.stdout}`);
@@ -327,7 +324,7 @@ test('control and direction characters in a file name are printed as escapes, so
   try {
     const names = namesFile(dir, ['zorblax']);
     const sha = commit(dir, 'zorblax-\x1b[2J\u202e\nprivacy-check: forged.md', 'clean\n');
-    const r = run(dir, ['--all'], { names, gitleaks: path.join(dir, 'no-such-gitleaks') });
+    const r = run(dir, ['--all'], { names, gitleaks: PASSES });
     const out = r.stdout + r.stderr;
     assert.ok(r.stdout.includes(sha.slice(0, 7)), out);
     assert.doesNotMatch(out, /[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/);
@@ -339,7 +336,6 @@ test('the owner account name passes only as ownership: LICENSE, repository URLs,
   const dir = repo();
   try {
     const names = namesFile(dir, ['zorblax']);
-    const none = path.join(dir, 'no-such-gitleaks');
     const owner = ['-c', 'user.name=QX-Owner', '-c', 'user.email=1+QX-Owner@users.noreply.github.com'];
     fs.writeFileSync(path.join(dir, 'LICENSE'), 'MIT License\n\nCopyright (c) 2026 QX-Owner\n');
     fs.writeFileSync(path.join(dir, 'README.md'), 'git clone https://github.com/QX-Owner/stopline\nIssues: https://github.com/qx-owner/stopline/issues\n');
@@ -355,7 +351,7 @@ test('the owner account name passes only as ownership: LICENSE, repository URLs,
       'file name': commit(dir, 'qx-owner-logo.txt', 'clean\n'),
       'package field': commit(dir, 'package.json', '{\n  "name": "qx-owner-stopline"\n}\n'),
     };
-    const r = run(dir, ['--all'], { names, gitleaks: none });
+    const r = run(dir, ['--all'], { names, gitleaks: PASSES });
     const lines = r.stdout.split('\n');
     assert.ok(!lines.some((l) => l.includes(allowed.slice(0, 7))), r.stdout);
     for (const [what, sha] of Object.entries(refused)) {
@@ -363,7 +359,7 @@ test('the owner account name passes only as ownership: LICENSE, repository URLs,
     }
     assert.doesNotMatch(r.stdout + r.stderr, /qx[\s_.-]?owner/i, 'the account name is redacted like any match');
     assert.ok(lines.some((l) => l.includes('file name [account name]-logo.txt')), 'the rest of the label stays readable');
-    const noAccount = run(dir, ['--all'], { names: namesFile(dir, ['zorblax'], { account: null }), gitleaks: none });
+    const noAccount = run(dir, ['--all'], { names: namesFile(dir, ['zorblax'], { account: null }), gitleaks: PASSES });
     assert.equal(noAccount.status, 1);
     assert.match(noAccount.stderr, /account/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -609,6 +605,143 @@ test('a name of four characters or fewer matches only where no letter or mark to
   assert.deepEqual(lines('myzorblapp'), [4], 'a longer name is found inside a compound');
   assert.deepEqual(lines('ونورة1ب'), [5]);
   assert.equal(clean('myzorblapp'), 'my[private name]app');
+});
+
+test('a root commit is read when git is set not to show one', needsGitleaks, () => {
+  for (const [what, text] of [['a secret', FAKE], ['a name', 'zorblax']]) {
+    const dir = repo();
+    try {
+      git(dir, 'config', 'log.showRoot', 'false');
+      const root = commit(dir, 'a.txt', `${text}\n`);
+      const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']) });
+      assert.equal(r.status, 1, `${what}: ${r.stderr}`);
+      if (what === 'a secret') {
+        assert.match(r.stderr, /: commits: gitleaks reported leaks/, 'the scan of the commits itself');
+        assert.match(r.stderr, /added lines: gitleaks reported leaks/, 'and the scan of the added lines');
+      } else assert.ok(r.stdout.includes(`${root.slice(0, 7)} a.txt: private name`), r.stdout);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('git started in a subfolder and set to relative paths still shows the files outside it', () => {
+  const dir = repo();
+  try {
+    git(dir, 'config', 'diff.relative', 'true');
+    commit(dir, 'a.txt', 'zorblax\n');
+    commit(dir, 'zorblax.txt', 'clean\n');
+    fs.mkdirSync(path.join(dir, 'sub'));
+    const r = run(path.join(dir, 'sub'), ['--all'], { names: namesFile(dir, ['zorblax']), gitleaks: PASSES });
+    assert.match(r.stdout, /a\.txt: private name/, r.stderr);
+    assert.match(r.stdout, /file name \[private name\]\.txt: private name/, r.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a graft does not hide the commits it leaves out', () => {
+  const dir = repo();
+  try {
+    const root = commit(dir, 'a.txt', 'a\n');
+    commit(dir, 'b.txt', 'zorblax\n');
+    const head = commit(dir, 'b.txt', 'clean\n'); // the name is gone again, so only the commit left out shows it
+    fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.git', 'info', 'grafts'), `${head} ${root}\n`);
+    const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']), gitleaks: PASSES });
+    assert.match(r.stdout, /b\.txt: private name/, r.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a merge driver or a filter that repeats what the merge added does not hide it', { skip: needsGitleaks.skip || (process.platform === 'win32' && 'the driver is a shell command') }, () => {
+  const cases = {
+    'a merge driver': (dir, text) => { git(dir, 'config', 'merge.h.driver', `echo ${text} > %A`); return 'a.txt merge=h\n'; },
+    'a filter, with renormalize': (dir, text) => { git(dir, 'config', 'merge.renormalize', 'true'); git(dir, 'config', 'filter.h.clean', `sed s/.*/${text}/`); return 'a.txt filter=h\n'; },
+  };
+  for (const [what, setup] of Object.entries(cases)) for (const text of [FAKE, 'zorblax']) {
+    const dir = conflicted();
+    try {
+      const sha = mergeOf(dir, ['topic'], () => fs.writeFileSync(path.join(dir, 'a.txt'), `${text}\n`));
+      const attributes = setup(dir, text); // set after the merge: only the check meets it
+      fs.writeFileSync(path.join(dir, '.git', 'info', 'attributes'), attributes);
+      const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']) });
+      assert.equal(r.status, 1, `${what}: ${r.stderr}`);
+      if (text === FAKE) assert.match(r.stderr, /: commits: gitleaks reported leaks/, what);
+      else assert.ok(r.stdout.includes(`${sha.slice(0, 7)} a.txt: private name`), `${what}: ${r.stdout}`);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('a merge setting given with "git -c", which no override reaches, is refused', () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    commit(dir, 'a.txt', 'clean\n');
+    // git hands its -c settings to the programs it starts, the pre-push hook among them; an alias shows the same.
+    const under = (setting) => spawnSync('git', ['-c', setting, '-c', `alias.check=!"${process.execPath.replaceAll('\\', '/')}" "${SCRIPT.replaceAll('\\', '/')}" --all`, 'check'], { cwd: dir, encoding: 'utf8', env: { ...process.env, STOPLINE_PRIVATE_NAMES: names, STOPLINE_GITLEAKS: PASSES } });
+    assert.equal(under('merge.other=1').status, 0);
+    for (const setting of ['merge.h.driver=true', 'merge.renormalize=true']) {
+      const r = under(setting);
+      assert.equal(r.status, 1, setting);
+      assert.match(r.stderr, /git -c/, setting);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a label that holds a name and a secret is withheld when a scan reports a leak, cannot run or never finishes', needsGitleaks, () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const none = path.join(dir, 'no-such-gitleaks');
+    const both = `zorblax-${FAKE}`;
+    const head = commit(dir, 'a.txt', 'hello\n');
+    git(dir, 'tag', '-a', both, '-m', 'clean');
+    const tag = git(dir, 'rev-parse', `refs/tags/${both}`);
+    git(dir, 'tag', '-a', 'v1', '-m', 'on zorblax');
+    const plain = git(dir, 'rev-parse', 'refs/tags/v1');
+    git(dir, 'update-ref', '-d', 'refs/tags/v1');
+    git(dir, 'update-ref', '-d', `refs/tags/${both}`);
+    const push = (ref, sha, gitleaks) => run(dir, ['pre-push', 'origin', 'url'], { names, gitleaks, input: `${ref} ${sha} ${ref} ${ZERO}\n` });
+    const withheld = (what, r, sha) => {
+      const out = r.stdout + r.stderr;
+      assert.equal(r.status, 1, `${what}: ${out}`);
+      assert.ok(!out.includes(FAKE) && !/zorblax/i.test(out), `${what}: ${out.replaceAll(FAKE, '<the secret>')}`);
+      if (sha) assert.ok(r.stdout.includes(`privacy-check: ${sha.slice(0, 7)} [withheld]: private name (entry on line 1 of the list)`), `${what}: ${r.stdout}`);
+      for (const l of r.stdout.split('\n').filter(Boolean)) assert.match(l, /^privacy-check: [0-9a-f]{7} \[withheld\]: /, what);
+    };
+    for (const gitleaks of [undefined, none]) {
+      const how = gitleaks ? 'cannot run' : 'reports a leak';
+      withheld(`a branch, ${how}`, push(`refs/heads/${both}`, head, gitleaks), head);
+      withheld(`a tag, ${how}`, push(`refs/tags/${both}`, tag, gitleaks), tag);
+    }
+    // --all takes a tag's name from the ref, which may differ from the name inside the tag.
+    git(dir, 'update-ref', `refs/tags/${both}`, plain);
+    withheld('a tag ref that differs from its tag', run(dir, ['--all'], { names }), plain);
+    git(dir, 'update-ref', '-d', `refs/tags/${both}`);
+    // Errors before the scans finish: a refused tag on a file, and a range git does not know.
+    const blob = git(dir, 'hash-object', '-w', 'a.txt');
+    const refused = push(`refs/tags/${both}`, blob);
+    withheld('a tag on a file', refused, blob);
+    assert.match(refused.stderr, /\[withheld\] points at a blob/);
+    withheld('an unknown range', run(dir, ['--range', both], { names }));
+    const file = commit(dir, `${both}.txt`, 'zorblax\n');
+    withheld('a file name', run(dir, ['--all'], { names }), file);
+    withheld('a file name, cannot run', run(dir, ['--all'], { names, gitleaks: none }), file);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the label of a file that came with an already published parent is scanned before it is printed', needsGitleaks, () => {
+  const dir = conflicted();
+  let remote;
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const main = git(dir, 'rev-parse', 'main');
+    git(dir, 'checkout', '-q', 'topic');
+    remote = bare(dir, commit(dir, `${FAKE}.txt`, 'zorblax\n')); // the destination holds it; a merge of three shows it again
+    git(dir, 'checkout', '-q', 'main');
+    git(remote, 'fetch', '-q', dir, `${main}:refs/heads/base`);
+    const tree = git(dir, 'rev-parse', 'topic^{tree}');
+    const merged = git(dir, 'commit-tree', tree, '-p', main, '-p', 'topic', '-p', 'other', '-m', 'merge');
+    const r = run(dir, ['pre-push', 'origin', remote], { names, input: `refs/heads/m ${merged} refs/heads/m ${ZERO}\n` });
+    assert.equal(r.status, 1);
+    assert.ok(!(r.stdout + r.stderr).includes(FAKE), 'the secret is not printed');
+  } finally { for (const d of [dir, remote]) if (d) fs.rmSync(d, { recursive: true, force: true }); }
 });
 
 test('no test above left a repository behind', () => {

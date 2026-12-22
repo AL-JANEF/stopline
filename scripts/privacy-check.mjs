@@ -20,6 +20,8 @@
 //    heading, rule name, command, message or image text, it is a finding.
 // 2. Secrets. gitleaks scans the same commits, what a merge adds of its own, commit messages, file names, annotated
 //    tags and ref names (STOPLINE_GITLEAKS overrides the program). If gitleaks cannot run, the check fails.
+//    Findings are printed after every scan. If a scan reported a leak or did not finish, each file, ref and tag name is
+//    printed as [withheld], because it may hold the secret.
 // Exit 0 only when both checks ran and found nothing.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -112,7 +114,8 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u206
 const BIG = 256 * 1024 * 1024;
 const git = (args, cwd) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: BIG });
-  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.error?.message || '').trim()}`);
+  // git's own message can name a file or a ref that gitleaks has not read yet, so it is not repeated.
+  if (r.status !== 0) throw new Error(`git ${args.find((a) => /^[a-z-]+$/.test(a) && a !== '-c')} failed (${r.error?.code ?? `exit ${r.status}`}), message withheld`);
   return r.stdout;
 };
 
@@ -130,8 +133,26 @@ function changedPaths(sha, cwd) {
 // binary files. "remerge" repeats the merge and shows where the commit differs, so content that came with a parent is
 // left out; git does it for two parents only. For more, the difference from the first parent holds everything new.
 const MERGE_OF_TWO = '--diff-merges=remerge'; const MERGE_OF_MORE = '--diff-merges=first-parent';
-// Raw text: no colour, textconv, external diff driver or "-diff" attribute may replace or hide what is stored.
-const RAW = ['--text', '--no-color', '--no-ext-diff', '--no-textconv'];
+// Raw text: no colour, textconv, external diff driver or "-diff" attribute may replace or hide what is stored. A root
+// commit is shown whatever log.showRoot says, and files outside the current folder whatever diff.relative says.
+const RAW = ['--root', '--no-relative', '--text', '--no-color', '--no-ext-diff', '--no-textconv'];
+
+// Local settings that change what git shows, set aside for this process and for the git that gitleaks starts:
+// "git replace" objects and grafts stand in for the commits that are really sent, and "remerge" repeats a merge with the
+// configured merge drivers and clean filters, which can write the very text the merge added, so that no difference is
+// left. Each driver becomes git's own text merge.
+function setAsideLocalSettings(cwd) {
+  const { env } = process;
+  env.GIT_NO_REPLACE_OBJECTS = '1';
+  env.GIT_GRAFT_FILE = path.join(os.devNull, 'none'); // no such file: an empty one makes git print a warning
+  const drivers = git(['config', '--list', '--name-only', '-z'], cwd).split('\0').filter((k) => /^merge\..+\.driver$/.test(k));
+  const settings = [['merge.renormalize', 'false'], ...[...new Set(drivers)].map((k) => [k, 'git merge-file -q --marker-size=%L %A %O %B 2>/dev/null || false'])];
+  let n = Number(env.GIT_CONFIG_COUNT) || 0;
+  for (const [key, value] of settings) { env[`GIT_CONFIG_KEY_${n}`] = key; env[`GIT_CONFIG_VALUE_${n}`] = value; n++; }
+  env.GIT_CONFIG_COUNT = String(n);
+  // A setting given as "git -c" outranks these.
+  if (settings.some(([key, value]) => git(['config', '--get', key], cwd).trim() !== value)) throw new Error('a merge setting given with "git -c" could hide what a merge adds; run without it');
+}
 
 const inspect = (text, names, accounts, owned) => [...scanText(text, names), ...accountHits(text, accounts, owned)];
 
@@ -176,7 +197,7 @@ function scanTag(sha, ref, names, accounts, cwd) {
   for (let at = sha; ;) {
     const type = git(['cat-file', '-t', at], cwd).trim();
     if (type === 'commit') return { findings, texts };
-    if (type !== 'tag') throw new Error(`${ref} points at a ${type}, whose content this check does not read`);
+    if (type !== 'tag') throw new Error(`tag ${sha.slice(0, 7)} [withheld] points at a ${type}, whose content this check does not read`);
     const body = git(['cat-file', 'tag', at], cwd);
     texts.push(body);
     const end = body.indexOf('\n\n'); // the first empty line ends the headers; the message follows
@@ -238,7 +259,6 @@ function targets(argv, stdin, cwd) {
 }
 
 export function main(argv, stdin = '', cwd = process.cwd()) {
-  process.env.GIT_NO_REPLACE_OBJECTS = '1'; // read what is sent, not a local "git replace" stand-in for it
   let clean = (s) => s; // the list path below is the owner's own setting, not matched text
   const say = (s) => process.stderr.write(`privacy-check: ${clean(s)}\n`);
   const listPath = process.env.STOPLINE_PRIVATE_NAMES || path.join(os.homedir(), '.config', 'stopline', 'private-names.txt');
@@ -257,13 +277,25 @@ export function main(argv, stdin = '', cwd = process.cwd()) {
   }
   clean = redactor(names, accounts);
   // Every refusal below goes through say(), so its text is redacted too.
-  try { return scan(argv, stdin, cwd, names, accounts, clean, say); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+  const found = [];
+  const print = (withhold) => { for (const f of found) process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${withhold ? '[withheld]' : clean(f.where)}: ${f.kind} (${f.detail})\n`); };
+  let result;
+  try { result = scan(argv, stdin, cwd, names, accounts, clean, say, found); } catch (e) { print(true); say(`${e.message}. Refusing.`); return 1; }
+  const { checked, failed } = result;
+  print(failed);
+  if (found.length > 0 || failed) {
+    say(`${checked} commit(s) checked: ${found.length} privacy finding(s)${failed ? ', secrets check did not pass' : ''}. Refusing.`);
+    return 1;
+  }
+  say(`${checked} commit(s) checked: no private names, addresses or home paths; gitleaks found no leaks.`);
+  return 0;
 }
 
-function scan(argv, stdin, cwd, names, accounts, clean, say) {
+// Collects the findings in "found" and prints none of them: a label may hold a secret until every scan has passed.
+function scan(argv, stdin, cwd, names, accounts, clean, say, found) {
+  setAsideLocalSettings(cwd);
   const { revs, tags, refs } = targets(argv, stdin, cwd);
-  let findings = 0; let checked = 0; let failed = false;
-  const report = (f) => { findings++; process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${clean(f.where)}: ${f.kind} (${f.detail})\n`); };
+  let failed = false;
   const gitleaks = (what, args, input) => {
     const g = spawnSync(process.env.STOPLINE_GITLEAKS || 'gitleaks', [...args, '--redact', '--no-banner', '--no-color', '--exit-code', '1'], { cwd, input, encoding: 'utf8', maxBuffer: BIG });
     // When the git that gitleaks starts fails, gitleaks logs an error, scans nothing and still exits 0.
@@ -272,20 +304,19 @@ function scan(argv, stdin, cwd, names, accounts, clean, say) {
     for (const text of [g.stdout, g.stderr]) if (text) process.stderr.write(text.split('\n').map(clean).join('\n'));
     say(g.error ? `gitleaks could not run (${g.error.code}), so ${what}: secrets were not checked` : `${what}: gitleaks reported leaks or failed (exit ${g.status})`);
   };
-  for (const { sha, ref } of refs) for (const f of inspect(ref, names, accounts)) report({ sha, where: `ref name ${ref}`, ...f });
+  for (const { sha, ref } of refs) for (const f of inspect(ref, names, accounts)) found.push({ sha, where: `ref name ${ref}`, ...f });
   if (refs.length) gitleaks('ref names', ['stdin'], refs.map((r) => r.ref).join('\n'));
   for (const t of tags) {
-    const { findings: found, texts } = scanTag(t.sha, t.ref, names, accounts, cwd);
-    found.forEach(report);
-    gitleaks(`tag ${t.ref}`, ['stdin'], texts.join('\n'));
+    const { findings, texts } = scanTag(t.sha, t.ref, names, accounts, cwd);
+    found.push(...findings);
+    gitleaks(`tag ${t.sha.slice(0, 7)} [withheld]`, ['stdin'], texts.join('\n'));
   }
   const list = (...extra) => git(['rev-list', ...extra, ...revs], cwd).split('\n').filter(Boolean);
   const shas = revs ? list() : [];
   const texts = [];
   for (const sha of shas) {
-    checked++;
-    const { findings: found, text } = scanCommit(sha, names, accounts, cwd);
-    found.forEach(report);
+    const { findings, text } = scanCommit(sha, names, accounts, cwd);
+    for (const f of findings) found.push(f);
     texts.push(text);
   }
   if (shas.length) {
@@ -295,12 +326,9 @@ function scan(argv, stdin, cwd, names, accounts, clean, say) {
     if (list('--min-parents=3').length) content('merges of more than two', '--min-parents=3', MERGE_OF_MORE);
     gitleaks('commit messages, file names and added lines',['stdin'], texts.join('\n'));
   }
-  if (findings > 0 || failed) {
-    say(`${checked} commit(s) checked: ${findings} privacy finding(s)${failed ? ', secrets check did not pass' : ''}. Refusing.`);
-    return 1;
-  }
-  say(`${checked} commit(s) checked: no private names, addresses or home paths; gitleaks found no leaks.`);
-  return 0;
+  // Some labels are in none of the texts above: a tag's ref with --all, a file that a merge of three shows again.
+  if (found.length) gitleaks('labels', ['stdin'], found.map((f) => f.where).join('\n'));
+  return { checked: shas.length, failed };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
