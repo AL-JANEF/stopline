@@ -47,3 +47,10 @@ Closed entries stay, with the reason.
 | --- | --- | --- |
 | B-24 | Privacy check: a home-folder path whose user name has non-ASCII letters or spaces is missed, or only part of the name is redacted. | P1 |
 | B-25 | Privacy check: the package author exemption covers the whole line. It should cover the author value only, so that an account name elsewhere on that line is a finding. | P1 |
+
+## Found in the independent run on 28c258f: first items for P1
+
+| # | Finding | Belongs to |
+| --- | --- | --- |
+| B-26 | Privacy check: a gitleaks configuration in the repository or in the environment can narrow the secrets scan without the check noticing. | P1, first |
+| B-27 | Privacy check: text files in UTF-16 are not read for private names or secrets. | P1, first |

@@ -126,6 +126,19 @@ Claude Code's sandbox:
 - The protections added in the second fix round (25) and in the closing round (16) were broken one at a time by hand,
   and the privacy tests failed each time. VERIFIED by hand; they are not part of `test/mutations.mjs`.
 - `npm test`, the full suite, on fb85435: NOT RUN. The sandbox refuses the secret-named files other tests create.
+
+Independent runs of the full suite on commit 28c258f, Linux, in a container, reported to this repository by the owner:
+
+- Node 22.23.5: 97 of 97 pass. VERIFIED.
+- Node 20.20.2, without gitleaks: 78 pass, 3 fail, 16 skipped. FAILED.
+- Node 24.24.0: 95 pass, 2 fail. FAILED.
+
+All five failures come from the tests' stand-in for gitleaks, not from the check. The stand-in was the program `true`,
+which exits without reading its input; the check then sometimes met `EPIPE`, rightly reported that gitleaks could not
+run and withheld the labels the tests look for. The stand-in now reads all of its input. The Linux runs have not been
+repeated with it (NOT RUN). With it, on macOS, Node 26, inside Claude Code's sandbox,
+`node --test test/privacy-check.test.mjs`: 41 of 41 pass. VERIFIED.
+
 - CI: BLOCKED. The workflow runs on GitHub never started a job: the GitHub account is locked for a billing issue,
   as the run annotations show (backlog B-10). It is not a fault in the code or the workflow.
 

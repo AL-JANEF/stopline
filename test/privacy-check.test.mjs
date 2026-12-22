@@ -12,8 +12,20 @@ const WHO = 'jdoe';
 const SCRIPT = path.resolve('scripts/privacy-check.mjs');
 const hasGitleaks = spawnSync('gitleaks', ['version'], { encoding: 'utf8' }).status === 0;
 const needsGitleaks = { skip: !hasGitleaks && 'gitleaks is not installed' };
-// Stands in for a gitleaks that finds nothing, where a test is about names: labels are printed only when it passes.
-const PASSES = 'true';
+// Stands in for a gitleaks that finds nothing, where a test is about names: labels are printed only when it passes. Like
+// gitleaks, it reads all of its input: a program that exits without reading it, such as "true", makes spawnSync report
+// EPIPE now and then, and the check then rightly says that gitleaks could not run. It is Node itself, so that it starts
+// on Windows too, with a file that Node loads first and that acts only when called as "stdin" or "git".
+const STAND_IN = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stopline-stand-in-')));
+process.on('exit', () => fs.rmSync(STAND_IN, { recursive: true, force: true }));
+fs.writeFileSync(path.join(STAND_IN, 'passes.cjs'), `const called = require('node:path').basename(process.argv[1] ?? '');
+if (called === 'stdin') require('node:fs').readFileSync(0);
+if (called === 'stdin' || called === 'git') process.exit(0);
+`);
+const PASSES = {
+  STOPLINE_GITLEAKS: process.execPath,
+  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require "${path.join(STAND_IN, 'passes.cjs').replaceAll('\\', '/')}"`.trim(),
+};
 const ZERO = '0'.repeat(40);
 // Shaped like an access token, so gitleaks reports it; put together at run time, and it belongs to nothing.
 const FAKE = ['gh', 'p_', 'x7Kq2Lm9Zr4Tb8Wn3Vc6', 'Yd1Hf5Js0PgQeAuB'].join('');
@@ -52,7 +64,13 @@ const namesFile = (dir, lines, { account = 'account: QX-Owner' } = {}) => {
 };
 const run = (cwd, args, { names, gitleaks, input } = {}) => spawnSync(process.execPath, [SCRIPT, ...args], {
   cwd, input, encoding: 'utf8',
-  env: { ...process.env, STOPLINE_PRIVATE_NAMES: names ?? path.join(cwd, 'no-such-list.txt'), ...(gitleaks ? { STOPLINE_GITLEAKS: gitleaks } : {}) },
+  env: { ...process.env, STOPLINE_PRIVATE_NAMES: names ?? path.join(cwd, 'no-such-list.txt'), ...(typeof gitleaks === 'string' ? { STOPLINE_GITLEAKS: gitleaks } : gitleaks) },
+});
+
+test('the stand-in for gitleaks reads all of its input', () => {
+  const r = spawnSync(PASSES.STOPLINE_GITLEAKS, ['stdin', '--redact'], { input: 'x'.repeat(4 * 1024 * 1024), env: { ...process.env, ...PASSES } });
+  assert.equal(r.error, undefined);
+  assert.equal(r.status, 0, String(r.stderr));
 });
 
 test('the name list skips blanks and comments and keeps each entry\'s line number', () => {
@@ -454,9 +472,11 @@ test('a gitleaks whose own git failed is a refusal, although it exits 0', { skip
   try {
     commit(dir, 'a.txt', 'hello\n');
     const stub = path.join(dir, 'gitleaks-stub');
-    fs.writeFileSync(stub, '#!/bin/sh\necho "6:52PM ERR [git] fatal: ambiguous argument" >&2\n', { mode: 0o755 });
+    fs.writeFileSync(stub, '#!/bin/sh\n[ "$1" = stdin ] && cat > /dev/null\necho "6:52PM ERR [git] fatal: ambiguous argument" >&2\n', { mode: 0o755 });
     const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']), gitleaks: stub });
     assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /: commits: gitleaks reported leaks or failed \(exit 0\)/);
+    assert.doesNotMatch(r.stderr, /could not run/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -674,7 +694,7 @@ test('a merge setting given with "git -c", which no override reaches, is refused
     const names = namesFile(dir, ['zorblax']);
     commit(dir, 'a.txt', 'clean\n');
     // git hands its -c settings to the programs it starts, the pre-push hook among them; an alias shows the same.
-    const under = (setting) => spawnSync('git', ['-c', setting, '-c', `alias.check=!"${process.execPath.replaceAll('\\', '/')}" "${SCRIPT.replaceAll('\\', '/')}" --all`, 'check'], { cwd: dir, encoding: 'utf8', env: { ...process.env, STOPLINE_PRIVATE_NAMES: names, STOPLINE_GITLEAKS: PASSES } });
+    const under = (setting) => spawnSync('git', ['-c', setting, '-c', `alias.check=!"${process.execPath.replaceAll('\\', '/')}" "${SCRIPT.replaceAll('\\', '/')}" --all`, 'check'], { cwd: dir, encoding: 'utf8', env: { ...process.env, STOPLINE_PRIVATE_NAMES: names, ...PASSES } });
     assert.equal(under('merge.other=1').status, 0);
     for (const setting of ['merge.h.driver=true', 'merge.renormalize=true']) {
       const r = under(setting);
