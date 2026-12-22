@@ -110,22 +110,22 @@ results on the commits below hold for it.
 
 ### E-001: the test suite on this repository
 
-Run by the owner, outside any sandbox, on commit 1a8fb2a, macOS, 2026-12-22. The results were reported by the owner;
-the output is not kept here.
+Run by the owner, outside any sandbox, macOS, 2026-12-22. The results were reported by the owner; the output is not
+kept here.
 
-- `npm test`: 77 of 77 pass. VERIFIED.
-- `npm run test:mutations`: the control (the unmodified suite) passes, and 104 of 104 removed protections are caught.
-  VERIFIED.
+- `npm test` on commit ff0597a: 90 of 90 pass. VERIFIED.
+- `node scripts/privacy-check.mjs --range main..HEAD` on commit ff0597a, with the owner's real name list: 22 commits,
+  0 findings. VERIFIED.
+- `npm run test:mutations` on commit 1a8fb2a: the control (the unmodified suite) passes, and 104 of 104 removed
+  protections are caught. VERIFIED. The engine has not changed since (`git diff 1a8fb2a -- bin src` is empty).
 
-After that commit only the privacy check, its tests and documents changed; the engine and every other test are the
-same (`git diff --stat 1a8fb2a`). Run on commit dabc2da, macOS, Node 26, inside Claude Code's sandbox:
+After ff0597a only the privacy check, its tests and documents changed. Run on commit fb85435, macOS, Node 26, inside
+Claude Code's sandbox:
 
-- `node --test test/privacy-check.test.mjs`: 33 of 33 pass. VERIFIED.
-- The protections added in the second fix round were broken one at a time by hand, 25 in all, and the privacy tests
-  failed each time. VERIFIED by hand; they are not part of `test/mutations.mjs`.
-- `npm test`, the full suite: BLOCKED. With `HOME` set to a temporary folder inside the project, the sandbox still
-  refuses the secret-named files the tests create (24 `EPERM`), and two clean-ups end in `ENOTEMPTY`; 64 of 90 tests
-  pass. No failure is a failed assertion, so they say nothing about the engine.
+- `node --test test/privacy-check.test.mjs`: 40 of 40 pass. VERIFIED.
+- The protections added in the second fix round (25) and in the closing round (16) were broken one at a time by hand,
+  and the privacy tests failed each time. VERIFIED by hand; they are not part of `test/mutations.mjs`.
+- `npm test`, the full suite, on fb85435: NOT RUN. The sandbox refuses the secret-named files other tests create.
 - CI: BLOCKED. The workflow runs on GitHub never started a job: the GitHub account is locked for a billing issue,
   as the run annotations show (backlog B-10). It is not a fault in the code or the workflow.
 
@@ -169,7 +169,7 @@ F-014.
 | Status, "Tested" | F-008, F-014 (source project); E-001 (this repository) |
 | Why a hook; Two layers | F-003 |
 | A filter, not a boundary | F-007; E-003 (PF-03, PF-40, PF-41) |
-| Quick start, Use, Settings | `test/install.test.mjs` (E-001: VERIFIED on 1a8fb2a) |
+| Quick start, Use, Settings | `test/install.test.mjs` (E-001: VERIFIED on ff0597a) |
 | How it works, steps 2 to 4 | E-002; F-006 |
 | No network calls, no log | E-002 |
 | Compared with the alternatives | permission rules: E-003 (PF-21, PF-23); Stopline: `test/cases.mjs` (F-014), E-004 |

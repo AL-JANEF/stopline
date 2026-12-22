@@ -52,8 +52,8 @@ measurements a long instruction file cost 55% more tokens and did not reliably c
 > - **Tested** in the source project, before this repository: 56 tests on Linux and macOS; 104 protections each
 >   removed in turn and caught by the tests; a live check in which Claude Code 2.1.346 was stopped as intended
 >   seven times ([`EVIDENCE.md`](EVIDENCE.md) F-008, F-014). In this repository the owner ran the full suite and
->   the mutation check on macOS: 77 of 77 tests passed and 104 of 104 removed protections were caught. CI has not run
->   yet (E-001).
+>   the mutation check on macOS: 90 of 90 tests passed (commit ff0597a) and 104 of 104 removed protections were caught
+>   (commit 1a8fb2a; the engine has not changed since). CI has not run yet (E-001).
 > - **Not tested:** Windows itself, and Claude Code's PowerShell tool in a live session.
 > - **Not a boundary:** independent reviews found ways through earlier versions; this version stops most of what
 >   they found and has not been reviewed again (F-007, F-011 to F-013). Read [Limits](#limits) before relying on it.

@@ -40,3 +40,10 @@ Closed entries stay, with the reason.
 | B-21 | Privacy check: reading a merge needs Git 2.35 or newer (`--diff-merges=remerge`); an older Git makes the check refuse. For a merge of more than two branches, content that came with the second or a later parent is read again, so a finding the destination already holds can be reported once more. | Later |
 | B-22 | Privacy check: added lines also go to gitleaks as plain text, where its exceptions by file name or by fingerprint do not apply. A false report in a lock file or an image can be excused only by an inline `gitleaks:allow`. | Later |
 | B-23 | `test/mutations.mjs` removes protections of the engine only. The privacy check's protections were broken by hand (E-001). | P1 |
+
+## Found in the last review of P0
+
+| # | Finding | Belongs to |
+| --- | --- | --- |
+| B-24 | Privacy check: a home-folder path whose user name has non-ASCII letters or spaces is missed, or only part of the name is redacted. | P1 |
+| B-25 | Privacy check: the package author exemption covers the whole line. It should cover the author value only, so that an account name elsewhere on that line is a finding. | P1 |
