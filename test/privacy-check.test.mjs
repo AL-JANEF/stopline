@@ -313,3 +313,16 @@ test('a new branch is checked against what the push destination holds, not again
     assert.ok(flagsOld(push(path.join(dir, 'no-such-remote'))), 'an unreachable destination: everything reachable is checked');
   } finally { for (const d of [dir, ...remotes]) fs.rmSync(d, { recursive: true, force: true }); }
 });
+
+test('control and direction characters in a file name are printed as escapes, so a name cannot forge or hide output', { skip: process.platform === 'win32' && 'Windows file names cannot hold control characters' }, () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const sha = commit(dir, 'zorblax-\x1b[2J\u202e\nprivacy-check: forged.md', 'clean\n');
+    const r = run(dir, ['--all'], { names, gitleaks: path.join(dir, 'no-such-gitleaks') });
+    const out = r.stdout + r.stderr;
+    assert.ok(r.stdout.includes(sha.slice(0, 7)), out);
+    assert.doesNotMatch(out, /[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/);
+    assert.ok(!out.split('\n').some((l) => l.startsWith('privacy-check: forged')), out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

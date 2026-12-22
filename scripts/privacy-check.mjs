@@ -64,9 +64,12 @@ export function redactor(names) {
     for (const re of listed) s = s.replace(re, '[private name]');
     s = s.replace(EMAIL, '[address]');
     for (const re of HOME_PATHS) s = s.replace(re, (m, user) => `${m.slice(0, m.length - user.length)}[user]`);
-    return scanText(s, names).length ? '[withheld]' : s;
+    // Names read with -z are raw bytes: control and direction characters are shown as escapes, so a file name
+    // cannot move the cursor, recolour the terminal, reorder a line or start a line of its own.
+    return (scanText(s, names).length ? '[withheld]' : s).replace(CONTROL, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   };
 }
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 const BIG = 256 * 1024 * 1024;
 const git = (args, cwd) => {
@@ -198,8 +201,7 @@ function scan(argv, stdin, cwd, names, clean, say) {
     const g = spawnSync(gitleaks, ['git', top, '--redact', '--no-banner', '--exit-code', '1', '--log-opts', revs.join(' ')], { encoding: 'utf8', maxBuffer: BIG });
     if (g.error || g.status !== 0) {
       failed = true;
-      if (g.stdout) process.stderr.write(clean(g.stdout));
-      if (g.stderr) process.stderr.write(clean(g.stderr));
+      for (const text of [g.stdout, g.stderr]) if (text) process.stderr.write(text.split('\n').map(clean).join('\n'));
       say(g.error ? `gitleaks could not run (${g.error.code}), so secrets were not checked` : `gitleaks reported leaks or failed (exit ${g.status})`);
     }
   }
