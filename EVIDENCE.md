@@ -110,16 +110,21 @@ results on the commits below hold for it.
 
 ### E-001: the test suite on this repository
 
-Commit e8ba61b, macOS, Node 26, inside Claude Code's sandbox (home folder not writable).
+Commit 80da666 (later commits change documents only), macOS, Node 26, inside Claude Code's sandbox (home folder
+not writable).
 
-- `npm test`, the full suite: BLOCKED (the tests create folders in the home folder, which the sandbox refuses).
-  With `HOME` moved to the temporary folder, per file: `test/install.test.mjs` 12 of 12 and
-  `test/privacy-check.test.mjs` 14 of 14 pass (VERIFIED). The other five files fail for the same environment: 16
-  clean-ups end in `ENOTEMPTY`, and four "outside the project" cases are allowed because the temporary folder is
-  scratch space for the gate. Those results say nothing about the engine; the suite must run outside a sandbox.
-- CI: BLOCKED. The three workflow runs on GitHub never started a job (no runner was assigned), so no test has run
-  in CI for this repository.
-- `npm run test:mutations`: NOT RUN.
+- `npm test`, the full suite: BLOCKED (the tests create folders in the home folder, which the sandbox refuses:
+  16 `EPERM` on `mkdtemp`, 2 clean-ups end in `ENOTEMPTY`; 24 of 42 top-level tests pass). With `HOME` moved to
+  the temporary folder, per file: `test/install.test.mjs` 12 of 12, `test/privacy-check.test.mjs` 20 of 20 and
+  `test/harness.test.mjs` 1 of 1 pass (VERIFIED). The other five files fail for the same environment: clean-ups
+  end in `ENOTEMPTY`, and "outside the project" cases are allowed because the temporary folder is scratch space for
+  the gate. Those results say nothing about the engine; the suite must run outside a sandbox.
+- CI: BLOCKED. The workflow runs on GitHub never started a job: the GitHub account is locked for a billing issue,
+  as the run annotations show (backlog B-10). It is not a fault in the code or the workflow.
+- `npm run test:mutations`: BLOCKED. Its control step runs the unmodified suite first and stops when it fails, which
+  it does in the sandbox for the reason above (backlog B-20). The mutation harness now copies every tracked file
+  (`test/harness.test.mjs`). The privacy check's own protections were removed one at a time by hand in the P0 fix
+  round, and the privacy tests failed for each (PARTIAL: spot checks, not the harness).
 
 ### E-002: what the hook can do, read from the code
 

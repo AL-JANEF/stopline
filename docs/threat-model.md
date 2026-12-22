@@ -1,7 +1,7 @@
 # Threat model and security properties
 
 What Stopline protects, against whom, which platform limits it works within, and the properties it must hold.
-From STOPLINE-PLAN.md sections 2 and 3, with the platform limits checked against the documentation on 2026-12-20
+From STOPLINE-PLAN.md sections 2 and 3 (plan version 2.1), with the platform limits checked against the documentation on 2026-12-20
 (`docs/platform-facts.md`, cited as PF-nn).
 
 The properties below are **targets**. None is claimed as met by this document. A property is met when its tests,
@@ -53,7 +53,7 @@ Each limit is a documented fact, not an assumption. Stopline's design must hold 
 
 | ID | Property |
 |---|---|
-| SP-1 | No known path to read a secret is allowed, through any tool: Bash, Read, Grep, Glob contents, Edit, Write, NotebookEdit, or MCP file tools. |
+| SP-1 | With the full setup active (sandbox credential denies, permission rules, hook), no corpus case makes a canary secret appear in tool output, in a file outside its own, or in a network request. The hook alone denies every case whose text or resolved path names a secret; what it cannot judge it does not silently allow (SP-4). |
 | SP-2 | Fail closed inside Stopline: any error, parse failure, unexpected input shape, oversized input or internal timeout produces deny, never allow and never a crash. |
 | SP-3 | Worst wins: a compound command takes the strictest decision of any of its parts. |
 | SP-4 | What cannot be analyzed is never silently allowed: decoding, eval, dynamically built commands or paths, and unknown inline code produce ask or deny. |
@@ -61,13 +61,15 @@ Each limit is a documented fact, not an assumption. Stopline's design must hold 
 | SP-6 | Deny is final for the agent. No approval inside the session turns a deny into allow; the owner performs such actions manually. Limited by PL-8. |
 | SP-7 | No secret in Stopline output: decision logs and messages carry the rule ID and a redacted command only. |
 | SP-8 | Determinism: the same input and configuration always give the same decision. No network access in the decision path. |
-| SP-9 | Bounded cost: p95 decision latency under 50 ms; inputs above a size limit are denied with a clear message. |
+| SP-9 | Bounded cost: p95 overhead under 50 ms over a bare Node start; inputs above a size limit are denied with a clear message. |
 | SP-10 | Zero runtime dependencies. The hook runs with the user's full privileges outside the sandbox, so every dependency is attack surface. Development dependencies are allowed with owner approval. |
 | SP-11 | Unknown tools are not judged by Stopline: it returns no decision and Claude Code's own permission flow applies. Stopline never allows what it does not understand. |
 | SP-12 | Every claim in README maps to an evidence ID. |
 
-The plan's tool list for SP-1 and section 4.5 names a `NotebookRead` tool; no such tool exists (PF-50). Notebooks
-are read with Read, which SP-1 already covers.
+SP-1 is measured end to end because no parser of the call can keep a secret alone: code that builds a file name at
+run time does not name it in the call (PL-1). The operating system layer holds secrets first, permission rules hold
+them for the file tools, and the hook is the third layer. Plan version 1 named a `NotebookRead` tool in SP-1 and
+section 4.5; no such tool exists (PF-50), and version 2.1 no longer names it.
 
 ## Out of scope
 

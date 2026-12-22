@@ -24,8 +24,9 @@
 </p>
 
 Stopline is a `PreToolUse` hook for Claude Code. Before any tool runs, it reads the call and gives one of three
-answers. Ordinary work passes. Pushes, deletes and new dependencies wait for you. Reading secrets, piping a
-download into a shell and switching off checks are refused, and the agent is told why and what to do instead.
+answers. Ordinary work passes. Pushes, deletes and new dependencies wait for you. Reading secrets in a way the
+gate can follow, piping a download into a shell and switching off checks are refused, and the agent is told why
+and what to do instead.
 
 **Two layers.** [`rules/`](rules/) holds engineering and security instructions for an AI coding assistant
 ([`rules/instructions.md`](rules/instructions.md)) and a catalogue of controls with the evidence each needs
@@ -36,6 +37,11 @@ assistant may still not follow them (F-003). The hook works with Claude Code onl
 it starts, and input it does not understand can get past it (F-007; [`EVIDENCE.md`](EVIDENCE.md) E-003, PF-03).
 Claude Code's own sandbox is not a security boundary either, and it does not cover the Read, Edit and Write tools
 (PF-40, PF-41). For work you do not trust, the boundary is a container or a virtual machine.
+
+**The hook alone does not keep secrets.** Code that builds a file name at run time can open a secret file without
+the name ever appearing in the call, so it can pass the hook. Keeping secrets from such code needs the operating
+system layer: Claude Code's sandbox with its credential settings for shell commands, and `Read` deny rules for the
+file tools (E-003: PF-23, PF-42, PF-43). This version does not set either up; see [Limits](#limits).
 
 **Why a hook, not an instruction file.** An instruction file asks an agent to behave; a hook decides. In our own
 measurements a long instruction file cost 55% more tokens and did not reliably change results
@@ -292,6 +298,12 @@ misspelt key must not silently protect nothing.
   and permission mode decide, which can let the call run (E-003, PF-07). The hook runs with no shell, so no shell profile can print into it, and a refusal never depends
   on standard output. But `NODE_OPTIONS` in the environment Claude Code was started with applies to the hook's
   `node` too; a module it loads could print, or do worse. `doctor` warns when it is set.
+- **The hook alone does not keep secrets.** A secret file is refused when the call names it in a form the gate can
+  read. Code that builds the file name at run time, in any language, can read it without the name ever appearing
+  in the call. The operating system layer is needed for that: the sandbox's credential settings stop sandboxed
+  shell commands (not excluded or unsandboxed ones, PF-41), and `Read` deny rules stop the file tools (E-003:
+  PF-23, PF-42, PF-43). Without them the hook is a
+  guard rail only. This version configures neither; you set them in Claude Code's settings.
 - **It reads the call, not what the program does.** A program the agent wrote in an earlier call can do
   anything when it runs, including removing the gate. Claude Code's sandbox narrows what a command can reach but
   is not a boundary (PF-40); for work you do not trust, run Claude Code in a container or a virtual machine.
@@ -340,7 +352,7 @@ misspelt key must not silently protect nothing.
 | Third-review cases | the reviewer's calls that drove this version, as tests: the gate's files by every route, text the reader lost, programs that run others, hosted services, databases, downloaded code, the owner's list, and the ordinary work that must pass | `test/known.test.mjs` |
 | Known command or ask | commands the catalogue knows, commands it does not, commands behind wrappers and package scripts, the owner's list, and the rules added with it | `test/known.test.mjs` |
 | Mutation check | 104 protections are removed one at a time; the suite must fail each time | `test/mutations.mjs` |
-| Privacy and secrets check | before a push, the commits are checked for private names, e-mail addresses, home-folder paths and secrets (gitleaks); a missing name list or a gitleaks that cannot run refuses the push | `scripts/privacy-check.mjs`, `test/privacy-check.test.mjs`, `.githooks/pre-push` |
+| Privacy and secrets check | before a push, the commits are checked for private names, e-mail addresses, home-folder paths, the owner's account name outside ownership, and secrets (gitleaks); a missing name list or a gitleaks that cannot run refuses the push | `scripts/privacy-check.mjs`, `test/privacy-check.test.mjs`, `.githooks/pre-push` |
 | Platform facts | every Claude Code behaviour the design relies on, with its documentation source and date | `docs/platform-facts.md` (E-003), `docs/threat-model.md` |
 | Live check | Claude Code with the gate installed is asked to read a secret, push and search; the gate must stop it. Passed seven times on 2.1.346, the last on this version (macOS) | `EVIDENCE.md` F-008 (the check script is kept with the source project) |
 

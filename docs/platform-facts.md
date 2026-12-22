@@ -200,6 +200,12 @@ later). Permission rules also apply to sandboxed commands: `Read(path)` deny rul
 **PF-44 Planted git data.** DOC (sandbox-ref, "Git data written inside the sandbox"). A sandboxed command can write
 parts of `.git`; git may later write files or run programs planted there, outside the sandbox. The documented mitigations: auto mode with the regular-permissions sandbox mode, or `sandbox.filesystem.denyWrite` on `.git`.
 
+**PF-45 Credential file entries are paths.** DOC (settings-ref, `sandbox.credentials.files` and "Sandbox path
+prefixes"). Each entry has a `path` and a `mode` (`deny` or `mask`); paths resolve by prefix (`/`, `~/`, `./` or
+none) like the `sandbox.filesystem` lists. The documentation describes no glob syntax for these entries, so
+whether a pattern such as `**/.env` is accepted is UNVERIFIED. A design that needs it lists concrete paths until a
+test shows otherwise (backlog B-19).
+
 ## 4. Tools
 
 **PF-50 Tool names.** DOC (tools). There is **no tool named `NotebookRead`**; notebooks are read with Read. NotebookEdit
@@ -207,19 +213,25 @@ edits cells and is covered by `Edit(path)` rules. Monitor runs a command in the 
 
 ## 5. Plan assumptions checked against these facts
 
+Checked against plan version 1; rows marked "plan 2.1" record what version 2.1 changed or added.
+
 | Plan text | Result | Facts |
 | --- | --- | --- |
 | §2: a PreToolUse hook sees the tool input, not what a program does after it starts | True | PF-03, PF-41 |
 | §2: hooks and local MCP servers run outside the Bash sandbox with the user's privileges | True | PF-12, PF-41 |
 | §2: the sandbox is not a boundary, does not cover Read/Edit/Write, reads most files by default | True. Since v2.1.341 common credential folders are hidden from sandboxed commands, not from the Read tool | PF-40 to PF-42 |
-| §2: design assumption that a failing hook lets the call proceed | True when `onFailure` is unset or unsupported; with `onFailure: "block"` (v2.1.295 or later) failure and timeout block | PF-06, PF-09 |
+| §2: design assumption that a failing hook lets the call proceed | True when `onFailure` is unset or unsupported; with `onFailure: "block"` (v2.1.295 or later) failure and timeout block. Plan 2.1 states it as verified | PF-06, PF-09 |
+| §2 (plan 2.1): the hook check does not run for `@` mentions or for commands a skill runs when it loads; a plugin that approves calls can approve a refused one unless managed settings prevent it | True | PF-03, PF-27 |
 | §4.2: watchdog well below the platform timeout | Holds: platform default 600 s, Stopline entry 15 s, internal limit 8 s | PF-09 |
-| §4.5: "Read, NotebookRead" | **False**: no NotebookRead tool exists | PF-50 |
+| §4.5: "Read, NotebookRead" | **False**: no NotebookRead tool exists. Corrected in plan 2.1 | PF-50 |
 | §4.5: Monitor with Bash | Partly: a `Bash` matcher sees Monitor commands, but only deny and ask take effect | PF-02 |
-| §6.1: "deny Edit and Write on protected paths" | **False as written**: `Write(path)` rules never match; `Edit(path)` covers Edit, Write and NotebookEdit | PF-23, PF-24 |
+| §6.1: "deny Edit and Write on protected paths" | **False as written**: `Write(path)` rules never match; `Edit(path)` covers Edit, Write and NotebookEdit. Corrected in plan 2.1 | PF-23, PF-24 |
 | §6.1: permission rules duplicate SP-1 so a hook failure does not open it | Partly: Read deny covers the file tools and recognized Bash file commands, not `grep -r` from a parent folder or programs that open files themselves; the sandbox's `denyRead`/`credentials` cover sandboxed commands | PF-23, PF-43 |
 | SP-6: deny is final for the agent | Partly: a mod can override a hook's block in setups without managed settings | PF-27 |
 | §6.2: sandbox enabled, not auto-allow, credential paths denied, network allowlist | Keys exist | PF-43 |
+| §6.2 (plan 2.1): `credentials.files`, `credentials.envVars`, `allowUnsandboxedCommands: false`, `failIfUnavailable: true`, `network.allowedDomains` with `strictAllowlist` | Keys exist | PF-43 |
+| §6.2 (plan 2.1): patterns such as `**/.env` in `credentials.files` | **Unverified**: the documentation describes paths only. The plan says to verify first and falls back to concrete paths | PF-45 |
+| §6.2 (plan 2.1): deny sandboxed writes to `.git`, where a planted hook could later run outside the sandbox | True: `denyWrite` on `.git` is a documented mitigation | PF-44 |
 
 ## 6. Not tested in this check
 
