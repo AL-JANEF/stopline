@@ -110,25 +110,28 @@ results on the commits below hold for it.
 
 ### E-001: the test suite on this repository
 
-Commit 80da666 (later commits change documents only), macOS, Node 26, inside Claude Code's sandbox (home folder
-not writable).
+Run by the owner, outside any sandbox, on commit 1a8fb2a, macOS, 2026-12-22. The results were reported by the owner;
+the output is not kept here.
 
-- `npm test`, the full suite: BLOCKED (the tests create folders in the home folder, which the sandbox refuses:
-  16 `EPERM` on `mkdtemp`, 2 clean-ups end in `ENOTEMPTY`; 24 of 42 top-level tests pass). With `HOME` moved to
-  the temporary folder, per file: `test/install.test.mjs` 12 of 12, `test/privacy-check.test.mjs` 20 of 20 and
-  `test/harness.test.mjs` 1 of 1 pass (VERIFIED). The other five files fail for the same environment: clean-ups
-  end in `ENOTEMPTY`, and "outside the project" cases are allowed because the temporary folder is scratch space for
-  the gate. Those results say nothing about the engine; the suite must run outside a sandbox.
+- `npm test`: 77 of 77 pass. VERIFIED.
+- `npm run test:mutations`: the control (the unmodified suite) passes, and 104 of 104 removed protections are caught.
+  VERIFIED.
+
+After that commit only the privacy check, its tests and documents changed; the engine and every other test are the
+same (`git diff --stat 1a8fb2a`). Run on commit dabc2da, macOS, Node 26, inside Claude Code's sandbox:
+
+- `node --test test/privacy-check.test.mjs`: 33 of 33 pass. VERIFIED.
+- The protections added in the second fix round were broken one at a time by hand, 25 in all, and the privacy tests
+  failed each time. VERIFIED by hand; they are not part of `test/mutations.mjs`.
+- `npm test`, the full suite: BLOCKED. With `HOME` set to a temporary folder inside the project, the sandbox still
+  refuses the secret-named files the tests create (24 `EPERM`), and two clean-ups end in `ENOTEMPTY`; 64 of 90 tests
+  pass. No failure is a failed assertion, so they say nothing about the engine.
 - CI: BLOCKED. The workflow runs on GitHub never started a job: the GitHub account is locked for a billing issue,
   as the run annotations show (backlog B-10). It is not a fault in the code or the workflow.
-- `npm run test:mutations`: BLOCKED. Its control step runs the unmodified suite first and stops when it fails, which
-  it does in the sandbox for the reason above (backlog B-20). The mutation harness now copies every tracked file
-  (`test/harness.test.mjs`). The privacy check's own protections were removed one at a time by hand in the P0 fix
-  round, and the privacy tests failed for each (PARTIAL: spot checks, not the harness).
 
 ### E-002: what the hook can do, read from the code
 
-Commit e8ba61b. Static reading, not a trace of a running process.
+Commit e20b61d. Static reading, not a trace of a running process.
 
 - No network: `bin/` and `src/` import only `node:child_process`, `node:crypto`, `node:fs`, `node:os`,
   `node:path`, `node:url`, `node:worker_threads` and `node:zlib`, and call no `fetch` or `WebSocket`
@@ -149,7 +152,7 @@ for this entry (BLOCKED: the session that checked them could not start Claude Co
 
 ### E-004: README examples, re-run
 
-Commit e8ba61b, `node bin/stopline.mjs explain <command>`. In this repository: `git status`, `npm ci` and
+Commit e20b61d, `node bin/stopline.mjs explain <command>`. In this repository: `git status`, `npm ci` and
 `git commit --amend --no-edit` allow; `git push origin topic`, `npm install left-pad`, `npm publish`, `sudo ls`
 and `scp a.txt host:/srv` ask; `git commit --no-verify -m x` and `terraform destroy` deny. In a synthetic project
 with a `test` script and `tsc` installed: `npm test` and `npx tsc` allow. All 12 as the README says: VERIFIED.
@@ -166,7 +169,7 @@ F-014.
 | Status, "Tested" | F-008, F-014 (source project); E-001 (this repository) |
 | Why a hook; Two layers | F-003 |
 | A filter, not a boundary | F-007; E-003 (PF-03, PF-40, PF-41) |
-| Quick start, Use, Settings | `test/install.test.mjs` (E-001: VERIFIED on e8ba61b) |
+| Quick start, Use, Settings | `test/install.test.mjs` (E-001: VERIFIED on 1a8fb2a) |
 | How it works, steps 2 to 4 | E-002; F-006 |
 | No network calls, no log | E-002 |
 | Compared with the alternatives | permission rules: E-003 (PF-21, PF-23); Stopline: `test/cases.mjs` (F-014), E-004 |

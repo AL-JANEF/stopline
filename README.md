@@ -51,8 +51,9 @@ measurements a long instruction file cost 55% more tokens and did not reliably c
 >
 > - **Tested** in the source project, before this repository: 56 tests on Linux and macOS; 104 protections each
 >   removed in turn and caught by the tests; a live check in which Claude Code 2.1.346 was stopped as intended
->   seven times ([`EVIDENCE.md`](EVIDENCE.md) F-008, F-014). In this repository the full suite has not yet run, on
->   any machine or in CI (E-001).
+>   seven times ([`EVIDENCE.md`](EVIDENCE.md) F-008, F-014). In this repository the owner ran the full suite and
+>   the mutation check on macOS: 77 of 77 tests passed and 104 of 104 removed protections were caught. CI has not run
+>   yet (E-001).
 > - **Not tested:** Windows itself, and Claude Code's PowerShell tool in a live session.
 > - **Not a boundary:** independent reviews found ways through earlier versions; this version stops most of what
 >   they found and has not been reviewed again (F-007, F-011 to F-013). Read [Limits](#limits) before relying on it.
@@ -352,7 +353,7 @@ misspelt key must not silently protect nothing.
 | Third-review cases | the reviewer's calls that drove this version, as tests: the gate's files by every route, text the reader lost, programs that run others, hosted services, databases, downloaded code, the owner's list, and the ordinary work that must pass | `test/known.test.mjs` |
 | Known command or ask | commands the catalogue knows, commands it does not, commands behind wrappers and package scripts, the owner's list, and the rules added with it | `test/known.test.mjs` |
 | Mutation check | 104 protections are removed one at a time; the suite must fail each time | `test/mutations.mjs` |
-| Privacy and secrets check | before a push, the commits are checked for private names, e-mail addresses, home-folder paths, the owner's account name outside ownership, and secrets (gitleaks); a missing name list or a gitleaks that cannot run refuses the push | `scripts/privacy-check.mjs`, `test/privacy-check.test.mjs`, `.githooks/pre-push` |
+| Privacy and secrets check | before a push, the commits, annotated tags and ref names are checked for private names, e-mail addresses, home-folder paths, the owner's account name outside ownership, and secrets (gitleaks); a missing name list or a gitleaks that cannot run refuses the push | `scripts/privacy-check.mjs`, `test/privacy-check.test.mjs`, `.githooks/pre-push` |
 | Platform facts | every Claude Code behaviour the design relies on, with its documentation source and date | `docs/platform-facts.md` (E-003), `docs/threat-model.md` |
 | Live check | Claude Code with the gate installed is asked to read a secret, push and search; the gate must stop it. Passed seven times on 2.1.346, the last on this version (macOS) | `EVIDENCE.md` F-008 (the check script is kept with the source project) |
 

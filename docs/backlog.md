@@ -27,8 +27,16 @@ Closed entries stay, with the reason.
 
 | # | Finding | Belongs to |
 | --- | --- | --- |
-| B-16 | Privacy check: the names of pushed refs (a branch name, a lightweight tag on a commit) are not compared with the name list or the account rule. An annotated tag's name is, through its message. | Later |
+| B-16 | Closed in the second P0 fix round: the local and the destination name of every pushed ref are checked against the name list and the account rule, and given to gitleaks, with or without new commits. Deleting a remote ref stays allowed. | Later |
 | B-17 | Privacy check: the account rule accepts the package author only in the one-line form `"author": "<name>"`; an author object spread over several lines is reported as a finding. | Later |
 | B-18 | Privacy check: every commit the destination holds is passed on one command line to `git rev-list` and gitleaks; thousands of remote refs could reach the system's argument limit. | Later |
 | B-19 | Plan 2.1 section 6.2 uses patterns such as `**/.env` in `sandbox.credentials.files`. The documentation read for P0 describes paths only (PF-45). Verify first, as the plan says; the plan already designs for the worst case (concrete paths, and `doctor` lists uncovered files). | P4 |
-| B-20 | The full mutation run (`npm run test:mutations`) has not run on this repository; it cannot run inside Claude Code's sandbox for the reason in B-09. | Owner, P1 |
+| B-20 | Closed: the owner ran the full suite and the mutation run outside the sandbox on commit 1a8fb2a (E-001). | Owner |
+
+## Found in the second P0 fix round
+
+| # | Finding | Belongs to |
+| --- | --- | --- |
+| B-21 | Privacy check: reading a merge needs Git 2.35 or newer (`--diff-merges=remerge`); an older Git makes the check refuse. For a merge of more than two branches, content that came with the second or a later parent is read again, so a finding the destination already holds can be reported once more. | Later |
+| B-22 | Privacy check: added lines also go to gitleaks as plain text, where its exceptions by file name or by fingerprint do not apply. A false report in a lock file or an image can be excused only by an inline `gitleaks:allow`. | Later |
+| B-23 | `test/mutations.mjs` removes protections of the engine only. The privacy check's protections were broken by hand (E-001). | P1 |
