@@ -208,3 +208,15 @@ test('a clean history passes when gitleaks also passes', { skip: !hasGitleaks &&
     assert.equal(r.status, 0, r.stdout + r.stderr);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a long line costs time in proportion to its length, not to its square', () => {
+  const best = (text) => {
+    let min = Infinity;
+    for (let i = 0; i < 3; i++) { const t0 = process.hrtime.bigint(); scanText(text, []); min = Math.min(min, Number(process.hrtime.bigint() - t0) / 1e6); }
+    return min;
+  };
+  for (const [what, line] of [['letters', (n) => 'a'.repeat(n)], ['an address-like run', (n) => 'a@' + 'b.'.repeat(n / 2)]]) {
+    const once = best(line(20000)); const twice = best(line(40000));
+    assert.ok(twice < once * 3 + 20, `${what}: ${once.toFixed(1)} ms for 20,000 characters, ${twice.toFixed(1)} ms for 40,000`);
+  }
+});
