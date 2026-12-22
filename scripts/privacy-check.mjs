@@ -12,6 +12,9 @@
 //    lines and lines starting with # are skipped. Matching ignores case and Unicode form. A missing or empty list
 //    is a failure. E-mail addresses and home-folder paths are flagged without a list, except placeholders.
 //    Findings name the commit, the place and the list line, never the matched text.
+//    The owner's account name (a list line "account: <name>"; required) may appear only as ownership: the commit
+//    author, LICENSE, a repository URL or the package author field (plan rule 8). Anywhere else, such as a title,
+//    heading, rule name, command, message or image text, it is a finding.
 // 2. Secrets. gitleaks scans the same commits (STOPLINE_GITLEAKS overrides the program). If gitleaks cannot run,
 //    the check fails.
 // Exit 0 only when both checks ran and found nothing.
@@ -23,10 +26,37 @@ import { pathToFileURL } from 'node:url';
 
 const norm = (s) => s.normalize('NFKC').toLowerCase();
 
+const ACCOUNT = /^account:\s*(.+)$/;
+
 export function parseNames(text) {
   return text.split(/\r?\n/)
     .map((raw, i) => ({ line: i + 1, value: norm(raw.trim()) }))
-    .filter((e) => e.value !== '' && !e.value.startsWith('#'));
+    .filter((e) => e.value !== '' && !e.value.startsWith('#') && !ACCOUNT.test(e.value));
+}
+
+// The owner's account names, as patterns: the separators between a name's parts are optional, so "QX-Owner",
+// "qx owner" and "qxowner" all match.
+export function parseAccounts(text) {
+  return text.split(/\r?\n/).map((raw) => ACCOUNT.exec(norm(raw.trim()))?.[1]).filter(Boolean)
+    .map((n) => new RegExp(n.split(/[\s_.-]+/).filter(Boolean).map(escapeRe).join('[\\s_.-]?'), 'giu'));
+}
+
+// A repository URL names its owner: github.com/<owner>/..., git@github.com:<owner>/..., "github:<owner>/...".
+const OWNERSHIP_URL = /(?:(?:github\.com|gitlab\.com|bitbucket\.org)[/:]|githubusercontent\.com\/|\bgithub:)$/i;
+const isLicense = (file) => /^licen[cs]e(\.[a-z]+)?$/i.test(path.basename(file));
+
+// owned: the whole text is an ownership field (the commit author, LICENSE, the package author line).
+export function accountHits(text, accounts, owned = false) {
+  if (owned) return [];
+  const t = String(text).normalize('NFKC');
+  for (const re of accounts) {
+    for (const m of t.matchAll(re)) {
+      if (!OWNERSHIP_URL.test(t.slice(Math.max(0, m.index - 40), m.index))) {
+        return [{ kind: 'account name outside ownership', detail: 'allowed only in LICENSE, repository URLs and the package author field' }];
+      }
+    }
+  }
+  return [];
 }
 
 // Bounded parts (RFC 5321 lengths: local part 64, label 63) keep the cost per start position fixed, so a long line
@@ -57,16 +87,17 @@ export function scanText(text, names) {
 // Output never names what matched. A label (a file name, a tag name, an error) has each listed name, address and home
 // folder user replaced; if anything still matches after that, the whole label is withheld.
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-export function redactor(names) {
+export function redactor(names, accounts = []) {
   const listed = names.map((n) => new RegExp(escapeRe(n.value), 'giu'));
   return (text) => {
     let s = String(text).normalize('NFKC');
     for (const re of listed) s = s.replace(re, '[private name]');
+    for (const re of accounts) s = s.replace(re, '[account name]');
     s = s.replace(EMAIL, '[address]');
     for (const re of HOME_PATHS) s = s.replace(re, (m, user) => `${m.slice(0, m.length - user.length)}[user]`);
     // Names read with -z are raw bytes: control and direction characters are shown as escapes, so a file name
     // cannot move the cursor, recolour the terminal, reorder a line or start a line of its own.
-    return (scanText(s, names).length ? '[withheld]' : s).replace(CONTROL, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    return (scanText(s, names).length || accounts.some((re) => new RegExp(re).test(s)) ? '[withheld]' : s).replace(CONTROL, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   };
 }
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
@@ -89,11 +120,13 @@ function changedPaths(sha, cwd) {
   return paths;
 }
 
-function scanCommit(sha, names, cwd) {
+function scanCommit(sha, names, accounts, cwd) {
   const out = [];
-  const add = (where, text) => { for (const f of scanText(text, names)) out.push({ sha, where, ...f }); };
+  const add = (where, text, owned = false) => {
+    for (const f of [...scanText(text, names), ...accountHits(text, accounts, owned)]) out.push({ sha, where, ...f });
+  };
   const [an, ae, cn, ce, ...message] = git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce%n%B', sha], cwd).split('\n');
-  add('author/committer', [an, ae, cn, ce].join('\n'));
+  add('author/committer', [an, ae, cn, ce].join('\n'), true);
   add('commit message', message.join('\n'));
   for (const p of changedPaths(sha, cwd)) add(`file name ${p}`, p);
   // Raw text: no textconv or external diff driver may replace what is stored. Content lines are read only inside
@@ -105,21 +138,24 @@ function scanCommit(sha, names, cwd) {
     if (header) { file = header[1].replace(/^a\/.* b\//, ''); width = 0; continue; }
     const hunk = /^(@@+) /.exec(line);
     if (hunk) { width = hunk[1].length - 1; continue; }
-    if (width > 0 && line.slice(0, width).includes('+')) add(file, line.slice(width));
+    if (width > 0 && line.slice(0, width).includes('+')) {
+      const text = line.slice(width);
+      add(file, text, isLicense(file) || (path.basename(file) === 'package.json' && /^\s*"author"\s*:/.test(text)));
+    }
   }
   return out;
 }
 
 // A tag can point at another tag: every message in the chain is read. A chain that ends on anything but a commit (a
 // tree or a file) is refused, because its content would not be checked.
-function scanTag(sha, ref, names, cwd) {
+function scanTag(sha, ref, names, accounts, cwd) {
   const out = [];
   for (let at = sha; ;) {
     const type = git(['cat-file', '-t', at], cwd).trim();
     if (type === 'commit') return out;
     if (type !== 'tag') throw new Error(`${ref} points at a ${type}, whose content this check does not read`);
     const body = git(['cat-file', 'tag', at], cwd);
-    for (const f of scanText(body, names)) out.push({ sha: at, where: `tag ${ref}`, ...f });
+    for (const f of [...scanText(body, names), ...accountHits(body, accounts)]) out.push({ sha: at, where: `tag ${ref}`, ...f });
     at = /^object ([0-9a-f]+)$/m.exec(body)[1];
   }
 }
@@ -173,28 +209,35 @@ export function main(argv, stdin = '', cwd = process.cwd()) {
   let clean = (s) => s; // the list path below is the owner's own setting, not matched text
   const say = (s) => process.stderr.write(`privacy-check: ${clean(s)}\n`);
   const listPath = process.env.STOPLINE_PRIVATE_NAMES || path.join(os.homedir(), '.config', 'stopline', 'private-names.txt');
-  let names = [];
-  try { names = parseNames(fs.readFileSync(listPath, 'utf8')); } catch { /* missing list: refused below */ }
+  let names = []; let accounts = [];
+  try {
+    const list = fs.readFileSync(listPath, 'utf8');
+    names = parseNames(list); accounts = parseAccounts(list);
+  } catch { /* missing list: refused below */ }
   if (names.length === 0) {
     say(`no private-name list, or the list is empty (${listPath}). Keep the list outside the repository; set STOPLINE_PRIVATE_NAMES to use another file. Refusing.`);
     return 1;
   }
-  clean = redactor(names);
+  if (accounts.length === 0) {
+    say(`the list names no owner account. Add a line "account: <name>" (plan rule 8). Refusing.`);
+    return 1;
+  }
+  clean = redactor(names, accounts);
   // Every refusal below goes through say(), so its text is redacted too.
-  try { return scan(argv, stdin, cwd, names, clean, say); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+  try { return scan(argv, stdin, cwd, names, accounts, clean, say); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
 }
 
-function scan(argv, stdin, cwd, names, clean, say) {
+function scan(argv, stdin, cwd, names, accounts, clean, say) {
   const { sets, tags } = targets(argv, stdin, cwd);
   let findings = 0; let checked = 0; let failed = false;
   const report = (f) => { findings++; process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${clean(f.where)}: ${f.kind} (${f.detail})\n`); };
-  for (const t of tags) scanTag(t.sha, t.ref, names, cwd).forEach(report);
+  for (const t of tags) scanTag(t.sha, t.ref, names, accounts, cwd).forEach(report);
   const top = git(['rev-parse', '--show-toplevel'], cwd).trim();
   for (const revs of sets) {
     const shas = git(['rev-list', ...revs], cwd).split('\n').filter(Boolean);
     for (const sha of shas) {
       checked++;
-      scanCommit(sha, names, cwd).forEach(report);
+      scanCommit(sha, names, accounts, cwd).forEach(report);
     }
     if (shas.length === 0) continue;
     const gitleaks = process.env.STOPLINE_GITLEAKS || 'gitleaks';

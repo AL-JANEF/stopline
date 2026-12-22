@@ -36,9 +36,10 @@ const bare = (dir, sha) => {
   if (sha) git(where, 'fetch', '-q', dir, `${sha}:refs/heads/main`);
   return where;
 };
-const namesFile = (dir, lines) => {
+// Every list names a synthetic owner account, as the real list names the owner's (plan rule 8).
+const namesFile = (dir, lines, { account = 'account: QX-Owner' } = {}) => {
   const f = path.join(dir, '.names.txt'); // never committed by the tests
-  fs.writeFileSync(f, lines.join('\n'));
+  fs.writeFileSync(f, [...lines, ...(account ? [account] : [])].join('\n'));
   return f;
 };
 const run = (cwd, args, { names, gitleaks, input } = {}) => spawnSync(process.execPath, [SCRIPT, ...args], {
@@ -324,5 +325,39 @@ test('control and direction characters in a file name are printed as escapes, so
     assert.ok(r.stdout.includes(sha.slice(0, 7)), out);
     assert.doesNotMatch(out, /[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/);
     assert.ok(!out.split('\n').some((l) => l.startsWith('privacy-check: forged')), out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the owner account name passes only as ownership: LICENSE, repository URLs, the package author, the commit author', () => {
+  const dir = repo();
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const none = path.join(dir, 'no-such-gitleaks');
+    const owner = ['-c', 'user.name=QX-Owner', '-c', 'user.email=1+QX-Owner@users.noreply.github.com'];
+    fs.writeFileSync(path.join(dir, 'LICENSE'), 'MIT License\n\nCopyright (c) 2026 QX-Owner\n');
+    fs.writeFileSync(path.join(dir, 'README.md'), 'git clone https://github.com/QX-Owner/stopline\nIssues: https://github.com/qx-owner/stopline/issues\n');
+    git(dir, 'add', 'LICENSE', 'README.md');
+    const allowed = commit(dir, 'package.json', '{\n  "author": "QX-Owner",\n  "repository": { "url": "git+https://github.com/QX-Owner/stopline.git" }\n}\n', 'ownership only', owner);
+    const refused = {
+      heading: commit(dir, 'intro.md', '# QX-Owner Stopline\n'),
+      title: commit(dir, 'index.html', '<title>Stopline by QX Owner</title>\n'),
+      'rule name': commit(dir, 'rules.md', 'SL-101 qx_owner-secrets: deny\n'),
+      command: commit(dir, 'usage.md', 'npx qxowner-stopline init\n'),
+      'image text': commit(dir, 'logo.svg', '<svg><text x="0" y="10">QX-OWNER</text></svg>\n'),
+      message: commit(dir, 'b.txt', 'b\n', 'Release by QX-Owner'),
+      'file name': commit(dir, 'qx-owner-logo.txt', 'clean\n'),
+      'package field': commit(dir, 'package.json', '{\n  "name": "qx-owner-stopline"\n}\n'),
+    };
+    const r = run(dir, ['--all'], { names, gitleaks: none });
+    const lines = r.stdout.split('\n');
+    assert.ok(!lines.some((l) => l.includes(allowed.slice(0, 7))), r.stdout);
+    for (const [what, sha] of Object.entries(refused)) {
+      assert.ok(lines.some((l) => l.includes(sha.slice(0, 7)) && /account name/.test(l)), `${what}: ${r.stdout}`);
+    }
+    assert.doesNotMatch(r.stdout + r.stderr, /qx[\s_.-]?owner/i, 'the account name is redacted like any match');
+    assert.ok(lines.some((l) => l.includes('file name [account name]-logo.txt')), 'the rest of the label stays readable');
+    const noAccount = run(dir, ['--all'], { names: namesFile(dir, ['zorblax'], { account: null }), gitleaks: none });
+    assert.equal(noAccount.status, 1);
+    assert.match(noAccount.stderr, /account/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
