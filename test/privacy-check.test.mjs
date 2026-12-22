@@ -250,3 +250,33 @@ test('file names are read byte for byte: accented and Arabic names in NFC and NF
     assert.ok(!lines.some((l) => l.includes(deleted.slice(0, 7))), r.stdout);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('no output names what matched: file names, tag names and refusals are redacted', () => {
+  const dir = repo();
+  try {
+    const arabic = 'آزورا';
+    const names = namesFile(dir, ['zorblax', arabic]);
+    const none = path.join(dir, 'no-such-gitleaks');
+    const inName = commit(dir, 'zorblax-notes.md', 'clean\n');
+    const raw = (...args) => git(dir, '-c', 'core.precomposeunicode=false', ...args);
+    fs.writeFileSync(path.join(dir, `${arabic.normalize('NFD')}.md`), 'clean\n');
+    raw('add', '--', `${arabic.normalize('NFD')}.md`); raw('commit', '-q', '-m', 'add');
+    const inArabic = git(dir, 'rev-parse', 'HEAD');
+    const address = `jdoe@${'corp-internal'}.io`;
+    const inAddress = commit(dir, `contact-${address}.md`, 'clean\n');
+    git(dir, 'tag', '-a', 'zorblax-1.0', '-m', 'clean');
+    const all = run(dir, ['--all'], { names, gitleaks: none });
+    const out = all.stdout + all.stderr;
+    for (const sha of [inName, inArabic, inAddress]) assert.ok(all.stdout.includes(sha.slice(0, 7)), out);
+    assert.match(all.stdout, /tag .*: private name/);
+    const leaks = (o) => [/zorblax/i, new RegExp(arabic.normalize('NFC')), new RegExp(arabic.normalize('NFD')), new RegExp(address.replace(/\./g, '\\.'))].filter((re) => re.test(o));
+    assert.deepEqual(leaks(out), [], out);
+    git(dir, 'tag', '-d', 'zorblax-1.0');
+    const blob = git(dir, 'hash-object', '-w', 'zorblax-notes.md');
+    git(dir, 'tag', 'zorblax-file', blob);
+    const refused = run(dir, ['--all'], { names, gitleaks: none });
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /points at a blob/);
+    assert.deepEqual(leaks(refused.stdout + refused.stderr), [], refused.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

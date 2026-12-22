@@ -54,6 +54,20 @@ export function scanText(text, names) {
   return found;
 }
 
+// Output never names what matched. A label (a file name, a tag name, an error) has each listed name, address and home
+// folder user replaced; if anything still matches after that, the whole label is withheld.
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function redactor(names) {
+  const listed = names.map((n) => new RegExp(escapeRe(n.value), 'giu'));
+  return (text) => {
+    let s = String(text).normalize('NFKC');
+    for (const re of listed) s = s.replace(re, '[private name]');
+    s = s.replace(EMAIL, '[address]');
+    for (const re of HOME_PATHS) s = s.replace(re, (m, user) => `${m.slice(0, m.length - user.length)}[user]`);
+    return scanText(s, names).length ? '[withheld]' : s;
+  };
+}
+
 const BIG = 256 * 1024 * 1024;
 const git = (args, cwd) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: BIG });
@@ -137,7 +151,8 @@ function targets(argv, stdin, cwd) {
 }
 
 export function main(argv, stdin = '', cwd = process.cwd()) {
-  const say = (s) => process.stderr.write(`privacy-check: ${s}\n`);
+  let clean = (s) => s; // the list path below is the owner's own setting, not matched text
+  const say = (s) => process.stderr.write(`privacy-check: ${clean(s)}\n`);
   const listPath = process.env.STOPLINE_PRIVATE_NAMES || path.join(os.homedir(), '.config', 'stopline', 'private-names.txt');
   let names = [];
   try { names = parseNames(fs.readFileSync(listPath, 'utf8')); } catch { /* missing list: refused below */ }
@@ -145,15 +160,19 @@ export function main(argv, stdin = '', cwd = process.cwd()) {
     say(`no private-name list, or the list is empty (${listPath}). Keep the list outside the repository; set STOPLINE_PRIVATE_NAMES to use another file. Refusing.`);
     return 1;
   }
-  let sets; let tags;
-  try { ({ sets, tags } = targets(argv, stdin, cwd)); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+  clean = redactor(names);
+  // Every refusal below goes through say(), so its text is redacted too.
+  try { return scan(argv, stdin, cwd, names, clean, say); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+}
+
+function scan(argv, stdin, cwd, names, clean, say) {
+  const { sets, tags } = targets(argv, stdin, cwd);
   let findings = 0; let checked = 0; let failed = false;
-  const report = (f) => { findings++; process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${f.where}: ${f.kind} (${f.detail})\n`); };
-  try { for (const t of tags) scanTag(t.sha, t.ref, names, cwd).forEach(report); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+  const report = (f) => { findings++; process.stdout.write(`privacy-check: ${f.sha.slice(0, 7)} ${clean(f.where)}: ${f.kind} (${f.detail})\n`); };
+  for (const t of tags) scanTag(t.sha, t.ref, names, cwd).forEach(report);
   const top = git(['rev-parse', '--show-toplevel'], cwd).trim();
   for (const revs of sets) {
-    let shas;
-    try { shas = git(['rev-list', ...revs], cwd).split('\n').filter(Boolean); } catch (e) { say(`${e.message}. Refusing.`); return 1; }
+    const shas = git(['rev-list', ...revs], cwd).split('\n').filter(Boolean);
     for (const sha of shas) {
       checked++;
       scanCommit(sha, names, cwd).forEach(report);
@@ -163,8 +182,8 @@ export function main(argv, stdin = '', cwd = process.cwd()) {
     const g = spawnSync(gitleaks, ['git', top, '--redact', '--no-banner', '--exit-code', '1', '--log-opts', revs.join(' ')], { encoding: 'utf8', maxBuffer: BIG });
     if (g.error || g.status !== 0) {
       failed = true;
-      if (g.stdout) process.stderr.write(g.stdout);
-      if (g.stderr) process.stderr.write(g.stderr);
+      if (g.stdout) process.stderr.write(clean(g.stdout));
+      if (g.stderr) process.stderr.write(clean(g.stderr));
       say(g.error ? `gitleaks could not run (${g.error.code}), so secrets were not checked` : `gitleaks reported leaks or failed (exit ${g.status})`);
     }
   }
