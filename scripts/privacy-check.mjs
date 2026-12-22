@@ -61,19 +61,31 @@ const git = (args, cwd) => {
   return r.stdout;
 };
 
+// The paths a commit adds or changes, against every parent, read NUL-delimited so git neither quotes nor escapes
+// them. Deleted paths and the old side of a rename are left out: those names were checked when they were added.
+function changedPaths(sha, cwd) {
+  const f = git(['diff-tree', '-z', '-r', '-m', '--root', '--no-commit-id', '--name-status', '-M', sha], cwd).split('\0');
+  const paths = new Set();
+  for (let i = 0; i + 1 < f.length && f[i] !== '';) {
+    if (/^[RC]/.test(f[i])) { paths.add(f[i + 2]); i += 3; } else { if (f[i] !== 'D') paths.add(f[i + 1]); i += 2; }
+  }
+  return paths;
+}
+
 function scanCommit(sha, names, cwd) {
   const out = [];
   const add = (where, text) => { for (const f of scanText(text, names)) out.push({ sha, where, ...f }); };
   const [an, ae, cn, ce, ...message] = git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce%n%B', sha], cwd).split('\n');
   add('author/committer', [an, ae, cn, ce].join('\n'));
   add('commit message', message.join('\n'));
+  for (const p of changedPaths(sha, cwd)) add(`file name ${p}`, p);
   // Raw text: no textconv or external diff driver may replace what is stored. Content lines are read only inside
   // a hunk, so an added line that itself starts with "++" is not taken for a "+++ b/file" header. A merge's combined
   // diff has one marker column per parent.
   let file = '(unknown file)'; let width = 0;
-  for (const line of git(['show', '--format=', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '-p', sha], cwd).split('\n')) {
+  for (const line of git(['-c', 'core.quotePath=false', 'show', '--format=', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '-p', sha], cwd).split('\n')) {
     const header = /^diff --(?:git|cc|combined) (.*)$/.exec(line);
-    if (header) { file = header[1].replace(/^a\/.* b\//, ''); width = 0; add(`file name ${file}`, header[1]); continue; }
+    if (header) { file = header[1].replace(/^a\/.* b\//, ''); width = 0; continue; }
     const hunk = /^(@@+) /.exec(line);
     if (hunk) { width = hunk[1].length - 1; continue; }
     if (width > 0 && line.slice(0, width).includes('+')) add(file, line.slice(width));

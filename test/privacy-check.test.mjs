@@ -220,3 +220,33 @@ test('a long line costs time in proportion to its length, not to its square', ()
     assert.ok(twice < once * 3 + 20, `${what}: ${once.toFixed(1)} ms for 20,000 characters, ${twice.toFixed(1)} ms for 40,000`);
   }
 });
+
+test('file names are read byte for byte: accented and Arabic names in NFC and NFD, renamed files, deletions', () => {
+  const dir = repo();
+  try {
+    const nfc = (s) => s.normalize('NFC'); const nfd = (s) => s.normalize('NFD');
+    // Synthetic names: an accented Latin one, and an Arabic one whose first letter (alef with madda) has an NFD form.
+    const names = namesFile(dir, ['# synthetic', nfc('Zorbécafé'), nfd('آزورا')]);
+    const none = path.join(dir, 'no-such-gitleaks');
+    const raw = (...args) => git(dir, '-c', 'core.precomposeunicode=false', ...args); // keep NFD names as written
+    const add = (file, message) => { fs.writeFileSync(path.join(dir, file), 'clean\n'); raw('add', '--', file); raw('commit', '-q', '-m', message); return git(dir, 'rev-parse', 'HEAD'); };
+    add('plain.md', 'base');
+    const shas = {
+      latinNfc: add(`notes-${nfc('zorbécafé')}.md`, 'one'),
+      latinNfd: add(`notes-${nfd('Zorbécafé')}-2.md`, 'two'),
+      arabicNfc: add(`ملاحظات-${nfc('آزورا')}.md`, 'three'),
+      arabicNfd: add(`ملاحظات-${nfd('آزورا')}-2.md`, 'four'),
+    };
+    raw('mv', 'plain.md', `${nfd('آزورا')}-renamed.md`); raw('commit', '-q', '-m', 'five');
+    shas.renamed = git(dir, 'rev-parse', 'HEAD');
+    raw('rm', '-q', '--', `notes-${nfc('zorbécafé')}.md`); raw('commit', '-q', '-m', 'six');
+    const deleted = git(dir, 'rev-parse', 'HEAD');
+    const r = run(dir, ['--all'], { names, gitleaks: none });
+    const lines = r.stdout.split('\n');
+    for (const [what, sha] of Object.entries(shas)) {
+      assert.ok(lines.some((l) => l.includes(sha.slice(0, 7)) && /file name/.test(l) && /private name/.test(l)), `${what}: ${r.stdout}`);
+    }
+    // Deleting a file adds no name; the name was checked when the file was added.
+    assert.ok(!lines.some((l) => l.includes(deleted.slice(0, 7))), r.stdout);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
