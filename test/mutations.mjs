@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // the same test files as "npm test", so a test file added there is also used here
 const TEST_FILES = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8')).scripts.test.split(/\s+/).filter((w) => /^test\/.+\.mjs$/.test(w));
 
@@ -128,37 +128,48 @@ function suite(dir) {
   return r.status === 0;
 }
 
-function copy() {
+export function copy() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stopline-mutation-'));
-  for (const sub of ['src', 'bin', 'test']) fs.cpSync(path.join(PKG, sub), path.join(dir, sub), { recursive: true });
-  fs.copyFileSync(path.join(PKG, 'package.json'), path.join(dir, 'package.json'));
+  // Every tracked file, as it is in the working tree, so a test may use any of them. A file deleted but not yet
+  // committed is skipped; a mutation run outside a git work tree fails here rather than testing half a copy.
+  const r = spawnSync('git', ['ls-files', '-z'], { cwd: PKG, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`cannot list the tracked files: ${(r.stderr || r.error?.message || '').trim()}`);
+  for (const f of r.stdout.split('\0').filter(Boolean)) {
+    if (!fs.existsSync(path.join(PKG, f))) continue;
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.copyFileSync(path.join(PKG, f), path.join(dir, f));
+  }
   return dir;
 }
 
-let bad = 0;
-const clean = copy();
-const control = suite(clean);
-fs.rmSync(clean, { recursive: true, force: true });
-console.log(`${control ? 'PASS' : 'FAIL'}  control: the unmodified suite passes`);
-if (!control) process.exit(1);
+function main() {
+  let bad = 0;
+  const clean = copy();
+  const control = suite(clean);
+  fs.rmSync(clean, { recursive: true, force: true });
+  console.log(`${control ? 'PASS' : 'FAIL'}  control: the unmodified suite passes`);
+  if (!control) process.exit(1);
 
-for (const [name, file, find, replace] of MUTATIONS) {
-  const dir = copy();
-  const target = path.join(dir, file);
-  let text = fs.readFileSync(target, 'utf8');
-  if (find === null) {
-    // inspect: show the value itself instead of its length
-    const before = text;
-    text = text.replace(/value length \$\{([A-Za-z.]+)\.length\}/, (m, v) => `value length \${${v}.length} \${${v}}`);
-    if (text === before) { console.log(`STALE     ${name}: the text to change was not found in ${file}`); bad++; fs.rmSync(dir, { recursive: true, force: true }); continue; }
-  } else if (!text.includes(find)) {
-    console.log(`STALE     ${name}: the text to change was not found in ${file}`); bad++; fs.rmSync(dir, { recursive: true, force: true }); continue;
-  } else text = text.replace(find, replace);
-  fs.writeFileSync(target, text);
-  const passed = suite(dir);
-  fs.rmSync(dir, { recursive: true, force: true });
-  if (passed) bad++;
-  console.log(`${passed ? 'SURVIVED ' : 'CAUGHT   '} ${name}`);
+  for (const [name, file, find, replace] of MUTATIONS) {
+    const dir = copy();
+    const target = path.join(dir, file);
+    let text = fs.readFileSync(target, 'utf8');
+    if (find === null) {
+      // inspect: show the value itself instead of its length
+      const before = text;
+      text = text.replace(/value length \$\{([A-Za-z.]+)\.length\}/, (m, v) => `value length \${${v}.length} \${${v}}`);
+      if (text === before) { console.log(`STALE     ${name}: the text to change was not found in ${file}`); bad++; fs.rmSync(dir, { recursive: true, force: true }); continue; }
+    } else if (!text.includes(find)) {
+      console.log(`STALE     ${name}: the text to change was not found in ${file}`); bad++; fs.rmSync(dir, { recursive: true, force: true }); continue;
+    } else text = text.replace(find, replace);
+    fs.writeFileSync(target, text);
+    const passed = suite(dir);
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (passed) bad++;
+    console.log(`${passed ? 'SURVIVED ' : 'CAUGHT   '} ${name}`);
+  }
+  console.log(`MUTATION RESULT: ${bad ? `FAIL (${bad} of ${MUTATIONS.length} not caught)` : `PASS (${MUTATIONS.length} of ${MUTATIONS.length} caught)`}`);
+  process.exit(bad ? 1 : 0);
 }
-console.log(`MUTATION RESULT: ${bad ? `FAIL (${bad} of ${MUTATIONS.length} not caught)` : `PASS (${MUTATIONS.length} of ${MUTATIONS.length} caught)`}`);
-process.exit(bad ? 1 : 0);
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

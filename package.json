@@ -28,7 +28,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "test": "node --test test/engine.test.mjs test/known.test.mjs test/install.test.mjs test/plumbing.test.mjs test/review4.test.mjs test/windows.test.mjs test/privacy-check.test.mjs",
+    "test": "node --test test/engine.test.mjs test/known.test.mjs test/install.test.mjs test/plumbing.test.mjs test/review4.test.mjs test/windows.test.mjs test/privacy-check.test.mjs test/harness.test.mjs",
     "test:mutations": "node test/mutations.mjs",
     "privacy-check": "node scripts/privacy-check.mjs --range main..HEAD"
   },
