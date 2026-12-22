@@ -62,7 +62,8 @@ export function accountHits(text, accounts, owned = false) {
 // Bounded parts (RFC 5321 lengths: local part 64, label 63) keep the cost per start position fixed, so a long line
 // is scanned in linear time. An over-long local part still matches by its last 64 characters.
 const EMAIL = /[A-Za-z0-9._%+-]{1,64}@((?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,63})/g;
-const ALLOWED_ADDRESSES = new Set(['noreply@anthropic.com', 'noreply@github.com']);
+// git@<host> is the SSH user of a public code host, as in git@github.com:owner/repo.git, not a person's address.
+const ALLOWED_ADDRESSES = new Set(['noreply@anthropic.com', 'noreply@github.com', 'git@github.com', 'git@gitlab.com', 'git@bitbucket.org']);
 const placeholderDomain = (d) => /(^|\.)example(\.(com|org|net))?$/.test(d) || d === 'users.noreply.github.com';
 const HOME_PATHS = [
   /(?<![\w.-])\/(?:Users|home)\/([\w.-]+)/g, // /Users/name, /home/name

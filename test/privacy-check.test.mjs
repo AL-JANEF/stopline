@@ -61,7 +61,7 @@ test('a listed name is found in any case or Unicode form, and the finding names 
 test('an e-mail address is flagged unless it is a placeholder or a no-reply address', () => {
   const kinds = (t) => scanText(t, []).map((f) => f.kind);
   assert.deepEqual(kinds(`write to jane.doe@${'corp-internal'}.io`), ['e-mail address']);
-  for (const ok of ['a@example.com', 'x@test.example.org', '12345+someone@users.noreply.github.com', 'noreply@anthropic.com', 'noreply@github.com']) {
+  for (const ok of ['a@example.com', 'x@test.example.org', '12345+someone@users.noreply.github.com', 'noreply@anthropic.com', 'noreply@github.com', 'git@github.com:QX-Owner/stopline.git', 'git@gitlab.com:x/y']) {
     assert.deepEqual(kinds(ok), [], ok);
   }
 });
