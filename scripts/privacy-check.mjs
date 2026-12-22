@@ -135,7 +135,8 @@ const RAW = ['--text', '--no-color', '--no-ext-diff', '--no-textconv'];
 
 const inspect = (text, names, accounts, owned) => [...scanText(text, names), ...accountHits(text, accounts, owned)];
 
-// The findings, and the text of the commit that is not file content, which gitleaks would not read by itself.
+// The findings, and the commit's text for gitleaks: its message and file names, which "gitleaks git" does not read, and
+// its added lines without their file name, because gitleaks skips some files by name (images, *.bin, lock files).
 function scanCommit(sha, names, accounts, cwd) {
   const out = [];
   const add = (where, text, owned = false) => { for (const f of inspect(text, names, accounts, owned)) out.push({ sha, where, ...f }); };
@@ -152,7 +153,7 @@ function scanCommit(sha, names, accounts, cwd) {
   for (const p of paths) add(`file name ${p}`, p);
   // Content lines are read only inside a hunk, so an added line that itself starts with "++" is not taken for a
   // "+++ b/file" header.
-  let file = '(unknown file)'; let inHunk = false;
+  let file = '(unknown file)'; let inHunk = false; const added = [];
   const mode = parents.split(' ').length > 2 ? MERGE_OF_MORE : MERGE_OF_TWO;
   for (const line of git(['-c', 'core.quotePath=false', 'show', '--format=', '--no-show-signature', ...RAW, mode, '-p', sha], cwd).split('\n')) {
     const header = /^diff --git (.*)$/.exec(line);
@@ -160,10 +161,11 @@ function scanCommit(sha, names, accounts, cwd) {
     if (line.startsWith('@@ ')) { inHunk = true; continue; }
     if (inHunk && line[0] === '+') {
       const text = line.slice(1);
+      added.push(text);
       add(file, text, isLicense(file) || (path.basename(file) === 'package.json' && /^\s*"author"\s*:/.test(text)));
     }
   }
-  return { findings: out, text: [about, ...paths].join('\n') };
+  return { findings: out, text: [about, ...paths, ...added].join('\n') };
 }
 
 // A tag can point at another tag: every tag in the chain is read. A chain that ends on anything but a commit (a tree
@@ -291,7 +293,7 @@ function scan(argv, stdin, cwd, names, accounts, clean, say) {
     const content = (what, ...opts) => gitleaks(what, ['git', top, '--log-opts', [...RAW, ...opts, ...revs].join(' ')]);
     content('commits', MERGE_OF_TWO);
     if (list('--min-parents=3').length) content('merges of more than two', '--min-parents=3', MERGE_OF_MORE);
-    gitleaks('commit messages and file names', ['stdin'], texts.join('\n'));
+    gitleaks('commit messages, file names and added lines',['stdin'], texts.join('\n'));
   }
   if (findings > 0 || failed) {
     say(`${checked} commit(s) checked: ${findings} privacy finding(s)${failed ? ', secrets check did not pass' : ''}. Refusing.`);

@@ -405,7 +405,8 @@ test('content added only while resolving a merge is checked for secrets and name
       const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']) });
       const out = `${what}: ${r.stdout}${r.stderr}`;
       assert.equal(r.status, /ordinary/.test(what) ? 0 : 1, out);
-      if (/secret/.test(what)) assert.match(r.stderr, /gitleaks reported leaks/, out);
+      // Which run found it matters: the plain-text run over the added lines must not stand in for this one.
+      if (/secret/.test(what)) assert.match(r.stderr, branches.length > 1 ? /merges of more than two: gitleaks reported leaks/ : /: commits: gitleaks reported leaks/, out);
       if (/name/.test(what)) assert.ok(r.stdout.includes(`${sha.slice(0, 7)} ${file}: private name`), out);
       assert.ok(!out.includes(FAKE), 'the secret is not printed');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -426,9 +427,19 @@ test('a secret is found whatever the settings say about how to show a file', nee
       commit(dir, 'x.txt', `${FAKE}\n`);
       const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']) });
       assert.equal(r.status, 1, `${what}: ${r.stderr}`);
-      assert.match(r.stderr, /gitleaks reported leaks/, what);
+      assert.match(r.stderr, /: commits: gitleaks reported leaks/, what);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+test('a secret is found in a file that gitleaks skips because of its name', needsGitleaks, () => {
+  const dir = repo();
+  try {
+    commit(dir, 'data.bin', `${FAKE}\n`);
+    const r = run(dir, ['--all'], { names: namesFile(dir, ['zorblax']) });
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(!(r.stdout + r.stderr).includes(FAKE), 'the secret is not printed');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a replacement object does not hide the commit that is really sent', needsGitleaks, () => {
