@@ -29,6 +29,13 @@ const commit = (dir, file, text, message = 'change', extra = []) => {
   git(dir, ...extra, 'commit', '-q', '-m', message);
   return git(dir, 'rev-parse', 'HEAD');
 };
+// A bare repository beside the test repository, holding the given commit as its main branch: a real push destination.
+const bare = (dir, sha) => {
+  const where = `${dir}-remote-${Math.random().toString(36).slice(2, 8)}.git`;
+  git(dir, 'init', '-q', '--bare', where);
+  if (sha) git(where, 'fetch', '-q', dir, `${sha}:refs/heads/main`);
+  return where;
+};
 const namesFile = (dir, lines) => {
   const f = path.join(dir, '.names.txt'); // never committed by the tests
   fs.writeFileSync(f, lines.join('\n'));
@@ -129,11 +136,12 @@ test('pre-push checks only the commits the remote does not have yet', { skip: !h
   try {
     const names = namesFile(dir, ['zorblax']);
     const old = commit(dir, 'old.md', 'zorblax\n');
+    const remote = bare(dir, old);
     git(dir, 'update-ref', 'refs/remotes/origin/main', old);
     const fresh = commit(dir, 'new.md', 'clean\n');
-    const line = (remote) => `refs/heads/main ${fresh} refs/heads/main ${remote}\n`;
-    assert.equal(run(dir, ['pre-push', 'origin', 'url'], { names, input: line(old) }).status, 0, 'an update scans old..new only');
-    assert.equal(run(dir, ['pre-push', 'origin', 'url'], { names, input: line(ZERO) }).status, 0, 'a new branch scans what no remote has');
+    const line = (remoteSha) => `refs/heads/main ${fresh} refs/heads/main ${remoteSha}\n`;
+    assert.equal(run(dir, ['pre-push', 'origin', remote], { names, input: line(old) }).status, 0, 'an update scans old..new only');
+    assert.equal(run(dir, ['pre-push', 'origin', remote], { names, input: line(ZERO) }).status, 0, 'a new branch scans what the destination does not have');
     assert.equal(run(dir, ['pre-push', 'origin', 'url'], { names, input: `(delete) ${ZERO} refs/heads/gone ${old}\n` }).status, 0, 'a delete pushes no content');
     const dirty = commit(dir, 'later.md', 'zorblax again\n');
     const r = run(dir, ['pre-push', 'origin', 'url'], { names, input: `refs/heads/main ${dirty} refs/heads/main ${old}\n` });
@@ -279,4 +287,29 @@ test('no output names what matched: file names, tag names and refusals are redac
     assert.match(refused.stderr, /points at a blob/);
     assert.deepEqual(leaks(refused.stdout + refused.stderr), [], refused.stderr);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a new branch is checked against what the push destination holds, not against stale tracking refs', () => {
+  const dir = repo();
+  const remotes = [];
+  try {
+    const names = namesFile(dir, ['zorblax']);
+    const none = path.join(dir, 'no-such-gitleaks');
+    const old = commit(dir, 'old.md', 'zorblax\n');
+    const fresh = commit(dir, 'new.md', 'clean\n');
+    const holds = bare(dir, old); const empty = bare(dir); remotes.push(holds, empty);
+    git(dir, 'remote', 'add', 'origin', holds);
+    git(dir, 'fetch', '-q', 'origin'); // origin/main now holds old
+    const push = (url) => run(dir, ['pre-push', 'origin', url], { names, gitleaks: none, input: `refs/heads/topic ${fresh} refs/heads/topic ${ZERO}\n` });
+    const flagsOld = (r) => r.stdout.split('\n').some((l) => l.includes(`${old.slice(0, 7)} old.md`));
+    const right = push(holds);
+    assert.ok(!flagsOld(right), `the destination holds old: ${right.stdout}`);
+    assert.match(right.stderr, /1 commit\(s\) checked/);
+    git(dir, 'remote', 'set-url', 'origin', empty); // repointed: the tracking refs still describe the old repository
+    assert.ok(flagsOld(push(empty)), 'a repointed remote: old is not at the new destination');
+    git(dir, 'remote', 'set-url', 'origin', holds);
+    git(dir, 'remote', 'set-url', '--push', 'origin', empty); // fetch from one repository, push to another
+    assert.ok(flagsOld(push(empty)), 'a separate pushurl: old is not at the push destination');
+    assert.ok(flagsOld(push(path.join(dir, 'no-such-remote'))), 'an unreachable destination: everything reachable is checked');
+  } finally { for (const d of [dir, ...remotes]) fs.rmSync(d, { recursive: true, force: true }); }
 });

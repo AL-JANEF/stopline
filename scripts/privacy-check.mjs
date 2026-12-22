@@ -122,6 +122,18 @@ function scanTag(sha, ref, names, cwd) {
 }
 
 const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+// The commits the push destination advertises that also exist here. If it cannot be asked (no URL, offline, needs a
+// password), the list is empty and every reachable commit of a new ref is checked: slower, never less.
+function destinationTips(url, cwd) {
+  if (!url) return [];
+  const r = spawnSync('git', ['ls-remote', '--', url], { cwd, encoding: 'utf8', maxBuffer: BIG, timeout: 60000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  if (r.status !== 0) return [];
+  const tips = [...new Set(r.stdout.split('\n').map((l) => l.split('\t')[0]).filter((s) => SHA.test(s)))];
+  if (!tips.length) return [];
+  const have = spawnSync('git', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], { cwd, input: tips.join('\n') + '\n', encoding: 'utf8', maxBuffer: BIG });
+  return have.stdout.split('\n').filter((l) => / commit$/.test(l)).map((l) => l.split(' ')[0]);
+}
 const isZero = (s) => /^0+$/.test(s);
 
 // What a run checks: sets of commits (rev-list arguments, also given to gitleaks as --log-opts) and annotated tags.
@@ -133,20 +145,24 @@ function targets(argv, stdin, cwd) {
   }
   if (argv[0] === '--range' && argv.length === 2) return { sets: [[argv[1]]], tags: [] };
   if (argv[0] !== 'pre-push' || !argv[1]) throw new Error('usage: privacy-check.mjs pre-push <remote> <url> | --range <a..b> | --all');
-  const sets = []; const tags = [];
+  const sets = []; const tags = []; const fresh = [];
+  const known = destinationTips(argv[2], cwd); // what the push destination itself says it holds
   for (const line of stdin.split(/\r?\n/).filter((l) => l.trim() !== '')) {
     const [localRef, localSha, , remoteSha, extra] = line.trim().split(/\s+/);
     if (!SHA.test(localSha ?? '') || !SHA.test(remoteSha ?? '') || extra !== undefined) throw new Error('unreadable pre-push line from git');
     if (isZero(localSha)) continue; // deleting a remote ref sends no content
     if (git(['cat-file', '-t', localSha], cwd).trim() !== 'commit') tags.push({ sha: localSha, ref: localRef });
-    // A new ref: everything this remote's tracking refs do not hold. Pushed to a URL instead of a named remote, no
-    // tracking ref matches, so every reachable commit is checked.
-    if (isZero(remoteSha)) { sets.push([localSha, '--not', `--remotes=${argv[1]}`]); continue; }
+    if (isZero(remoteSha)) { fresh.push(localSha); continue; }
     if (spawnSync('git', ['cat-file', '-e', `${remoteSha}^{commit}`], { cwd }).status !== 0) {
       throw new Error(`the remote's ${remoteSha.slice(0, 7)} is not here, so the new commits cannot be told apart; fetch first`);
     }
+    known.push(remoteSha); // git read it from the destination during this push
     sets.push([`${remoteSha}..${localSha}`]);
   }
+  // A new ref: only history the destination is known to hold is left out. Tracking refs are not used: they describe
+  // where the remote fetched from, which a changed URL or a separate push URL makes a different repository.
+  // ponytail: every known tip goes on one command line; thousands of remote refs could reach the argument limit.
+  for (const sha of fresh) sets.push(known.length ? [sha, '--not', ...new Set(known)] : [sha]);
   return { sets, tags };
 }
 
